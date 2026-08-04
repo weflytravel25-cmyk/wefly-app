@@ -1,0 +1,156 @@
+{
+  "app_name": "WeFly",
+  "personality": "1 iOS-Native Clean (with Aviation/Boarding Pass structural motifs)",
+  "personality_one_liner": "A modern, premium travel companion mixing sleek iOS-native layouts with authentic aviation aesthetics, utilizing deep graphite and cockpit yellow.",
+  "color": {
+    "surface": "#F8FAFC",
+    "onSurface": "#0B1120",
+    "surfaceSecondary": "#FFFFFF",
+    "onSurfaceSecondary": "#1E293B",
+    "surfaceTertiary": "#F1F5F9",
+    "onSurfaceTertiary": "#475569",
+    "surfaceInverse": "#0B1120",
+    "onSurfaceInverse": "#FFFFFF",
+    "brand": "#0B1120",
+    "brandPrimary": "#0B1120",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#EAB308",
+    "onBrandSecondary": "#0B1120",
+    "brandTertiary": "#FEF08A",
+    "onBrandTertiary": "#713F12",
+    "success": "#10B981",
+    "onSuccess": "#FFFFFF",
+    "warning": "#F59E0B",
+    "onWarning": "#FFFFFF",
+    "error": "#EF4444",
+    "onError": "#FFFFFF",
+    "info": "#3B82F6",
+    "onInfo": "#FFFFFF",
+    "border": "#E2E8F0",
+    "borderStrong": "#94A3B8",
+    "divider": "#CBD5E1"
+  },
+  "typography": {
+    "displayFontFamily": "Space Grotesk",
+    "textFontFamily": "Plus Jakarta Sans",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous iOS-native margins (lg/xl). Avoid cramped dashboard layouts. Group related boarding pass metadata tightly (xs/sm), but give distinct sections wide breathing room.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": "1",
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": true,
+    "do's": [
+      "Use glass on the bottom tab bar.",
+      "Use frosted glass on the floating 'Generate Itinerary' CTA container when scrolling.",
+      "Use glass for the header of the AI Timeline view to blur the scrolling activities."
+    ],
+    "dont's": [
+      "Do not use glass on form inputs or dense timeline cards.",
+      "Do not over-blur the boarding pass cards; they should feel solid like paper."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Explore (Home)",
+      "purpose": "Feed Esplora con destinazioni trending e offerte partner.",
+      "states": {
+        "loading": "Skeleton cards with a subtle radar sweep animation.",
+        "empty": "No destinations found.",
+        "error": "Unable to load the radar. Retry connection."
+      },
+      "layout": "Hero section featuring the 'airplane_wing' image with a glassmorphism search trigger. Below, a vertical feed of large hero cards for trending destinations (Paris, Tokyo) with real photos, gradient-to-dark scrims, and 'Cockpit Yellow' badges. Bottom section is a horizontally scrolling 'Partner Deals' (Booking.com, GetYourGuide) featuring partner logo PNGs inside solid white cards."
+    },
+    {
+      "name": "Generate (AI Itinerary)",
+      "purpose": "Il motore AI che trasforma input in un itinerario giorno-per-giorno.",
+      "states": {
+        "loading": "Full screen overlay: animated Concorde delta wing flying over a minimalistic map. Text: 'Calcolando la rotta...'",
+        "empty": "A clean form prompting destination, dates, budget, and interests.",
+        "error": "Turbulence detected (API error). Retry generation button."
+      },
+      "layout": "Input state: 1-column form with large touch targets. Segmented controls for Budget (Backpacker, Smart, Premium). Submit CTA sticky at bottom ('Generate Flight Plan'). Result state: A beautifully designed Boarding Pass card at the top summarizing the trip (e.g., MIL -> CDG, 3 Days). Below, a Day-by-Day vertical timeline. Each day is a section with a dashed left border acting as the timeline string, with nodes for each activity/place. Activity cards show estimated time and cost."
+    },
+    {
+      "name": "Saved",
+      "purpose": "Libreria degli itinerari preferiti salvati dall'utente.",
+      "states": {
+        "loading": "Loading spinner inside a ticket outline.",
+        "empty": "Illustration of minimal luggage bag with text 'Nessun volo in programma. Genera il tuo primo itinerario.'",
+        "error": "Error loading saved trips."
+      },
+      "layout": "Grid or vertical list of 'Ticket Cards'. Each card uses a dashed divider and semi-circle side cutouts to mimic a real flight ticket. Contains destination image (blurred background or small thumbnail), dates, and a fake barcode at the bottom for aesthetic flair."
+    },
+    {
+      "name": "Profile",
+      "purpose": "Profilo utente, storico viaggi e login Google.",
+      "states": {
+        "loading": "Loading user data.",
+        "empty": "Not logged in - show Google Login CTA centered on screen.",
+        "error": "Failed to load profile."
+      },
+      "layout": "Top section: Google Avatar and user name. 'Flight Log' section showing stats (Countries visited, Total trips). A list of past itineraries (Past Flights). 'Log out' button at the bottom."
+    }
+  ],
+  "images": {
+    "explore_header_bg": {
+      "url": "https://images.unsplash.com/photo-1593182440709-4b7b56482c55?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxODh8MHwxfHNlYXJjaHwxfHxhaXJwbGFuZSUyMHdpbmclMjBza3l8ZW58MHx8fHwxNzg1ODM1MTQxfDA&ixlib=rb-4.1.0&q=85",
+      "alt": "airplane wing in the sky"
+    },
+    "trending_paris": {
+      "url": "https://images.pexels.com/photos/30379456/pexels-photo-30379456.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "alt": "Eiffel tower Paris"
+    },
+    "trending_tokyo": {
+      "url": "https://images.unsplash.com/photo-1573455494060-c5595004fb6c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzR8MHwxfHNlYXJjaHwxfHx0b2t5byUyMGNpdHklMjBzdHJlZXR8ZW58MHx8fHwxNzg1ODM1MTQxfDA&ixlib=rb-4.1.0&q=85",
+      "alt": "Tokyo city street at night"
+    },
+    "empty_luggage": {
+      "url": "https://images.unsplash.com/photo-1718702662411-11d9672eb179?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NjZ8MHwxfHNlYXJjaHwxfHxtaW5pbWFsJTIwbHVnZ2FnZSUyMGJhZ3xlbnwwfHx8fDE3ODU4MzUxNDF8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Minimal luggage"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Aviation Theme Execution: The UI must authentically feel like a premium airline app. Use 'Space Grotesk' for all headings and large primary elements (like airport codes CDG, NRT). Use 'Plus Jakarta Sans' for body text. Mix in a monospace font (like JetBrains Mono or Platform default Mono) for metadata like dates, times, flight numbers, and gate information to reinforce the ticket aesthetic.",
+    "Boarding Pass Component: Build a reusable <BoardingPassCard /> component. It should have a white background (surfaceSecondary), subtle shadow_tier 1, and use CSS/View masking to create semi-circle cutouts on the left/right edges with a dashed line (borderWidth: 1, borderStyle: 'dashed', borderColor: divider) connecting them. Include a barcode SVG or mono-text representation at the bottom.",
+    "AI Timeline Design: For the generated itinerary day-by-day view, implement a vertical timeline. Draw a 2px dashed line down the left side. Each activity is a node on this line. Use the brandSecondary (Cockpit Yellow #EAB308) to highlight the active or first node of the day.",
+    "Imagery & Scrims: Any hero destination card (like Paris or Tokyo in the Explore tab) MUST use the gradient-to-dark scrim pattern. Base image layer -> vertical linear-gradient (transparent at top, 80% surfaceInverse at bottom) -> text layer placed at the bottom 30%.",
+    "Sticky CTA: In the Generate form, the 'Generate Flight Plan' button MUST be sticky at the bottom of the screen, floating above the scrollable form. Wrap it in a glassmorphism container or solid white container with a top shadow to ensure separation.",
+    "Partner Deals: Use mcp_image_selector in future steps to fetch actual PNG logos for 'Booking.com' and 'GetYourGuide'. Place these inside surfaceSecondary rounded rectangles. Do not use plain text for partner brands.",
+    "Color Contrast: The primary interactive color is deep graphite (brandPrimary: #0B1120) with white text. The lively accent (brandSecondary: #EAB308 Cockpit Yellow) should be used for badges, active states, and highlighted text to pop against the dark elements. Never use standard blue/indigo unless it is the explicit graphite/navy tone provided."
+  ]
+}
