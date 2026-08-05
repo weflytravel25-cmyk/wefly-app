@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Any, Dict
+from urllib.parse import urlencode, quote_plus
 
 import httpx
 from fastapi import FastAPI, APIRouter, HTTPException, Header, Depends, Request
@@ -360,7 +361,37 @@ async def get_trending():
 
 @api.get("/explore/deals")
 async def get_deals():
-    return {"deals": PARTNER_DEALS}
+    # Apply UTM tracking + real affiliate URLs where available
+    enriched = []
+    for d in PARTNER_DEALS:
+        p = d["partner"].lower()
+        campaign = "explore-deals"
+        if "booking" in p:
+            url = url_booking("Europe", campaign)
+        elif "expedia" in p:
+            url = url_expedia("Europe", campaign)
+        elif "skyscanner" in p:
+            url = url_skyscanner("Europe", campaign)
+        elif "getyourguide" in p:
+            url = url_getyourguide("Europe", campaign)
+        elif "flixbus" in p:
+            url = url_flixbus("Europe", campaign)
+        elif "goopti" in p:
+            url = url_goopti("Europe", campaign)
+        elif "tripadvisor" in p:
+            url = url_tripadvisor("Europe restaurants", campaign)
+        elif "amazon" in p:
+            url = url_amazon(campaign)
+        elif "revolut" in p:
+            url = url_revolut(campaign)
+        elif "saily" in p:
+            url = url_saily(campaign)
+        elif "nordvpn" in p:
+            url = url_nordvpn(campaign)
+        else:
+            url = with_utm(d["url"], campaign)
+        enriched.append({**d, "url": url})
+    return {"deals": enriched}
 
 
 # ------------------------------------------------------------------
@@ -488,47 +519,168 @@ async def generate_with_gemini(payload: GenerateItineraryIn) -> Dict[str, Any]:
 # ------------------------------------------------------------------
 # Affiliate link enrichment
 # ------------------------------------------------------------------
-def _q(v: str) -> str:
-    return v.replace(" ", "+")
+class AffiliateConfig:
+    """Reads affiliate IDs from environment. Empty defaults => public search URLs still work."""
+    BOOKING_AID = os.getenv("BOOKING_AID", "").strip()
+    GETYOURGUIDE_PARTNER_ID = os.getenv("GETYOURGUIDE_PARTNER_ID", "").strip()
+    SKYSCANNER_ASSOCIATE_ID = os.getenv("SKYSCANNER_ASSOCIATE_ID", "").strip()
+    AMAZON_TAG = os.getenv("AMAZON_TAG", "").strip()
+    TRIPADVISOR_PARTNER_ID = os.getenv("TRIPADVISOR_PARTNER_ID", "").strip()
+    FLIXBUS_AWIN_IDS = os.getenv("FLIXBUS_AWIN_IDS", "").strip()  # "mid,affid"
+    EXPEDIA_SITEID = os.getenv("EXPEDIA_SITEID", "").strip()
+    EXPEDIA_CAMREF = os.getenv("EXPEDIA_CAMREF", "").strip()
+    GOOPTI_AWIN_IDS = os.getenv("GOOPTI_AWIN_IDS", "").strip()  # "mid,affid"
+    REVOLUT_REFERRAL_URL = os.getenv("REVOLUT_REFERRAL_URL", "https://www.revolut.com/").strip()
+    SAILY_REFERRAL_URL = os.getenv("SAILY_REFERRAL_URL", "https://saily.com/").strip()
+    NORDVPN_REFERRAL_URL = os.getenv("NORDVPN_REFERRAL_URL", "https://nordvpn.com/").strip()
 
 
-def build_affiliate_url(partner: Optional[str], category: str, destination: str, title: str = "") -> tuple[str, str]:
+def with_utm(url: str, campaign: str, content: Optional[str] = None) -> str:
+    """Append UTM tracking parameters to any URL. Always active regardless of affiliate IDs."""
+    utm = {
+        "utm_source": "wefly",
+        "utm_medium": "app",
+        "utm_campaign": campaign or "explore",
+    }
+    if content:
+        utm["utm_content"] = content
+    sep = "&" if "?" in url else "?"
+    return url + sep + urlencode(utm)
+
+
+def _awin_wrap(mid_affid: str, target_url: str) -> str:
+    """Wrap a target URL through the Awin deep-link tracker."""
+    if not mid_affid or "," not in mid_affid:
+        return target_url
+    mid, affid = [x.strip() for x in mid_affid.split(",", 1)]
+    if not mid or not affid:
+        return target_url
+    return (
+        f"https://www.awin1.com/cread.php?"
+        f"awinmid={quote_plus(mid)}&awinaffid={quote_plus(affid)}"
+        f"&ued={quote_plus(target_url)}"
+    )
+
+
+# Individual URL builders — each returns a real affiliate URL when its ID is set,
+# otherwise falls back to the platform's public search URL.
+
+def url_booking(destination: str, campaign: str) -> str:
+    base = f"https://www.booking.com/searchresults.html?ss={quote_plus(destination)}"
+    if AffiliateConfig.BOOKING_AID:
+        base += f"&aid={quote_plus(AffiliateConfig.BOOKING_AID)}&label=wefly-{quote_plus(campaign)}"
+    return with_utm(base, campaign, "stay")
+
+
+def url_expedia(destination: str, campaign: str) -> str:
+    base = f"https://www.expedia.com/Hotel-Search?destination={quote_plus(destination)}"
+    if AffiliateConfig.EXPEDIA_SITEID and AffiliateConfig.EXPEDIA_CAMREF:
+        base += (
+            f"&siteid={quote_plus(AffiliateConfig.EXPEDIA_SITEID)}"
+            f"&camref={quote_plus(AffiliateConfig.EXPEDIA_CAMREF)}"
+        )
+    return with_utm(base, campaign, "expedia")
+
+
+def url_skyscanner(destination: str, campaign: str) -> str:
+    base = f"https://www.skyscanner.com/transport/flights-to/{quote_plus(destination)}/"
+    if AffiliateConfig.SKYSCANNER_ASSOCIATE_ID:
+        base += f"?associateid={quote_plus(AffiliateConfig.SKYSCANNER_ASSOCIATE_ID)}"
+    return with_utm(base, campaign, "flight")
+
+
+def url_getyourguide(destination: str, campaign: str) -> str:
+    base = f"https://www.getyourguide.com/s/?q={quote_plus(destination)}"
+    if AffiliateConfig.GETYOURGUIDE_PARTNER_ID:
+        base += f"&partner_id={quote_plus(AffiliateConfig.GETYOURGUIDE_PARTNER_ID)}&cmp=wefly-{quote_plus(campaign)}"
+    return with_utm(base, campaign, "tour")
+
+
+def url_flixbus(destination: str, campaign: str) -> str:
+    target = f"https://www.flixbus.com/bus/{quote_plus(destination.lower())}"
+    target = with_utm(target, campaign, "bus")
+    return _awin_wrap(AffiliateConfig.FLIXBUS_AWIN_IDS, target)
+
+
+def url_goopti(destination: str, campaign: str) -> str:
+    target = f"https://www.goopti.com/en/search/?to={quote_plus(destination)}"
+    target = with_utm(target, campaign, "transfer")
+    return _awin_wrap(AffiliateConfig.GOOPTI_AWIN_IDS, target)
+
+
+def url_tripadvisor(query: str, campaign: str) -> str:
+    q = quote_plus(query) if query else "restaurants"
+    base = f"https://www.tripadvisor.com/Search?q={q}"
+    if AffiliateConfig.TRIPADVISOR_PARTNER_ID:
+        base += f"&p={quote_plus(AffiliateConfig.TRIPADVISOR_PARTNER_ID)}"
+    return with_utm(base, campaign, "food")
+
+
+def url_amazon(campaign: str) -> str:
+    base = "https://www.amazon.com/s?k=travel+essentials"
+    if AffiliateConfig.AMAZON_TAG:
+        base += f"&tag={quote_plus(AffiliateConfig.AMAZON_TAG)}"
+    return with_utm(base, campaign, "shopping")
+
+
+def url_revolut(campaign: str) -> str:
+    return with_utm(AffiliateConfig.REVOLUT_REFERRAL_URL, campaign, "finance")
+
+
+def url_saily(campaign: str) -> str:
+    return with_utm(AffiliateConfig.SAILY_REFERRAL_URL, campaign, "connectivity")
+
+
+def url_nordvpn(campaign: str) -> str:
+    return with_utm(AffiliateConfig.NORDVPN_REFERRAL_URL, campaign, "security")
+
+
+def build_affiliate_url(
+    partner: Optional[str],
+    category: str,
+    destination: str,
+    title: str = "",
+    campaign: str = "explore",
+) -> tuple[str, str]:
     """
-    Returns (partner_name, affiliate_url). If partner is provided use it, else infer from category.
-    URLs point to real search pages on each platform pre-filled with destination — mocks the affiliate flow
-    (real affiliate IDs would be appended in production).
+    Returns (partner_name, affiliate_url). If partner is provided use it,
+    else infer from category. URLs are REAL affiliate URLs when program IDs are set
+    in .env — otherwise valid public URLs. UTM tracking is always applied.
     """
-    dest = _q(destination)
     p = (partner or "").lower()
     cat = category.lower()
 
-    # Map partner → URL builder
     if "booking" in p or (not partner and cat in ("stay", "hotel", "accommodation")):
-        return "Booking.com", f"https://www.booking.com/searchresults.html?ss={dest}"
+        return "Booking.com", url_booking(destination, campaign)
     if "expedia" in p:
-        return "Expedia", f"https://www.expedia.com/Hotel-Search?destination={dest}"
+        return "Expedia", url_expedia(destination, campaign)
     if "skyscanner" in p or (not partner and cat == "flight"):
-        return "Skyscanner", f"https://www.skyscanner.com/transport/flights-to/{dest}/"
+        return "Skyscanner", url_skyscanner(destination, campaign)
     if "getyourguide" in p or (not partner and cat in ("tour", "activity", "guide")):
-        return "GetYourGuide", f"https://www.getyourguide.com/s/?q={dest}"
+        return "GetYourGuide", url_getyourguide(destination, campaign)
     if "flixbus" in p or (not partner and cat == "transport"):
-        return "FlixBus", f"https://www.flixbus.com/bus/{dest.lower()}"
+        return "FlixBus", url_flixbus(destination, campaign)
     if "goopti" in p or (not partner and cat == "transfer"):
-        return "GoOpti", f"https://www.goopti.com/en/search/?to={dest}"
+        return "GoOpti", url_goopti(destination, campaign)
     if "tripadvisor" in p or (not partner and cat in ("food", "restaurant")):
-        return "Tripadvisor", f"https://www.tripadvisor.com/Search?q={_q(title)}+{dest}" if title else f"https://www.tripadvisor.com/Search?q={dest}+restaurants"
+        q = f"{title} {destination}".strip() if title else f"{destination} restaurants"
+        return "Tripadvisor", url_tripadvisor(q, campaign)
     if "amazon" in p or (not partner and cat == "shopping"):
-        return "Amazon", "https://www.amazon.com/s?k=travel+essentials"
+        return "Amazon", url_amazon(campaign)
     if "revolut" in p:
-        return "Revolut", "https://www.revolut.com/"
+        return "Revolut", url_revolut(campaign)
     if "saily" in p:
-        return "Saily", "https://saily.com/"
+        return "Saily", url_saily(campaign)
     if "nordvpn" in p:
-        return "NordVPN", "https://nordvpn.com/"
+        return "NordVPN", url_nordvpn(campaign)
     return "", ""
 
 
-def enrich_with_affiliates(ai_data: Dict[str, Any], destination: str) -> tuple[List[dict], List[EssentialPick]]:
+def enrich_with_affiliates(
+    ai_data: Dict[str, Any],
+    destination: str,
+    campaign: str = "explore",
+) -> tuple[List[dict], List[EssentialPick]]:
     """Attach affiliate_url + partner to each activity, and build the Essentials block."""
     days = ai_data.get("days", []) or []
     for day in days:
@@ -538,6 +690,7 @@ def enrich_with_affiliates(ai_data: Dict[str, Any], destination: str) -> tuple[L
                 act.get("category", ""),
                 destination,
                 act.get("title", ""),
+                campaign,
             )
             if aff_url:
                 act["partner"] = partner_name
@@ -555,7 +708,7 @@ def enrich_with_affiliates(ai_data: Dict[str, Any], destination: str) -> tuple[L
             name=stay.get("name", ""),
             subtitle=stay.get("subtitle", ""),
             partner="Booking.com",
-            affiliate_url=f"https://www.booking.com/searchresults.html?ss={_q(destination)}",
+            affiliate_url=url_booking(destination, campaign),
             icon="bed-outline",
         ))
 
@@ -563,17 +716,20 @@ def enrich_with_affiliates(ai_data: Dict[str, Any], destination: str) -> tuple[L
     if transport.get("name"):
         tname = transport.get("name", "").lower()
         if "bus" in tname or "flix" in tname:
-            partner, url = "FlixBus", f"https://www.flixbus.com/bus/{_q(destination).lower()}"
+            partner_name = "FlixBus"
+            aff_url = url_flixbus(destination, campaign)
         elif "train" in tname or "rail" in tname or "tgv" in tname or "treno" in tname:
-            partner, url = "Skyscanner", f"https://www.skyscanner.com/transport/flights-to/{_q(destination)}/"
+            partner_name = "Skyscanner"
+            aff_url = url_skyscanner(destination, campaign)
         else:
-            partner, url = "Skyscanner", f"https://www.skyscanner.com/transport/flights-to/{_q(destination)}/"
+            partner_name = "Skyscanner"
+            aff_url = url_skyscanner(destination, campaign)
         essentials.append(EssentialPick(
             kind="transport",
             name=transport.get("name", ""),
             subtitle=transport.get("subtitle", ""),
-            partner=partner,
-            affiliate_url=url,
+            partner=partner_name,
+            affiliate_url=aff_url,
             icon="airplane-outline",
         ))
 
@@ -584,17 +740,16 @@ def enrich_with_affiliates(ai_data: Dict[str, Any], destination: str) -> tuple[L
             name=tour.get("name", ""),
             subtitle=tour.get("subtitle", ""),
             partner="GetYourGuide",
-            affiliate_url=f"https://www.getyourguide.com/s/?q={_q(destination)}",
+            affiliate_url=url_getyourguide(destination, campaign),
             icon="ticket-outline",
         ))
 
-    # Always add connectivity + finance essentials
     essentials.append(EssentialPick(
         kind="connectivity",
         name="Local eSIM",
         subtitle="Stay online with data plan",
         partner="Saily",
-        affiliate_url="https://saily.com/",
+        affiliate_url=url_saily(campaign),
         icon="wifi-outline",
     ))
     essentials.append(EssentialPick(
@@ -602,7 +757,7 @@ def enrich_with_affiliates(ai_data: Dict[str, Any], destination: str) -> tuple[L
         name="Travel wallet",
         subtitle="No FX fees abroad",
         partner="Revolut",
-        affiliate_url="https://www.revolut.com/",
+        affiliate_url=url_revolut(campaign),
         icon="card-outline",
     ))
 
@@ -621,9 +776,10 @@ async def generate_itinerary(payload: GenerateItineraryIn, request: Request):
             user_id = session["user_id"]
 
     ai_data = await generate_with_gemini(payload)
-    enriched_days, essentials = enrich_with_affiliates(ai_data, payload.destination)
 
     itinerary_id = f"itin_{uuid.uuid4().hex[:12]}"
+    enriched_days, essentials = enrich_with_affiliates(ai_data, payload.destination, itinerary_id)
+
     origin_code = infer_iata(payload.departure_city) if payload.departure_city else "MXP"
     dest_code = infer_iata(payload.destination)
 
