@@ -6,6 +6,7 @@ import {
   ScrollView,
   ActivityIndicator,
   RefreshControl,
+  Pressable,
 } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -17,11 +18,12 @@ import PartnerDealCard from "@/src/components/PartnerDealCard";
 import { api } from "@/src/api/client";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useI18n } from "@/src/i18n";
-import { colors, spacing, fonts, radius } from "@/src/theme/tokens";
+import { colors, spacing, fonts, radius, shadows } from "@/src/theme/tokens";
 
 export default function Explore() {
   const [destinations, setDestinations] = useState<any[]>([]);
   const [deals, setDeals] = useState<any[]>([]);
+  const [packages, setPackages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const { user } = useAuth();
@@ -30,9 +32,10 @@ export default function Explore() {
 
   const load = useCallback(async () => {
     try {
-      const [t, d] = await Promise.all([api.trending(), api.deals()]);
-      setDestinations(t.destinations);
+      const [t2, d, p] = await Promise.all([api.trending(), api.deals(), api.listPackages()]);
+      setDestinations(t2.destinations);
       setDeals(d.deals);
+      setPackages(p.packages);
     } catch (e) {
       console.warn("Explore load failed", e);
     } finally {
@@ -96,6 +99,57 @@ export default function Explore() {
             </View>
           </View>
         </View>
+
+        {/* Group packages carousel */}
+        {packages.length > 0 && (
+          <View style={styles.section}>
+            <View style={[styles.sectionHeader, styles.sectionHeaderRow]}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>{t("packages.title")} 🎫</Text>
+                <Text style={styles.sectionSub}>{t("packages.subtitle")}</Text>
+              </View>
+              <Pressable
+                onPress={() => router.push("/packages")}
+                hitSlop={8}
+                testID="packages-see-all"
+              >
+                <Text style={styles.seeAll}>{t("packages.see.all")} →</Text>
+              </Pressable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.pkgRow}
+            >
+              {packages.slice(0, 4).map((p) => (
+                <Pressable
+                  key={p.package_id}
+                  onPress={() => router.push({ pathname: "/packages/[id]", params: { id: p.package_id } })}
+                  style={styles.pkgCard}
+                  testID={`explore-pkg-${p.package_id}`}
+                >
+                  <Image
+                    source={{ uri: p.cover_image_url }}
+                    style={StyleSheet.absoluteFillObject}
+                    contentFit="cover"
+                  />
+                  <LinearGradient
+                    colors={["rgba(11,17,32,0.05)", "rgba(11,17,32,0.85)"]}
+                    style={StyleSheet.absoluteFillObject}
+                  />
+                  <View style={styles.pkgPrice}>
+                    <Text style={styles.pkgPriceLabel}>FROM</Text>
+                    <Text style={styles.pkgPriceValue}>€{Math.round(p.price_eur_cents / 100)}</Text>
+                  </View>
+                  <View style={styles.pkgFooter}>
+                    <Text style={styles.pkgDur}>{p.duration_days}D · {p.spots_available} spots</Text>
+                    <Text style={styles.pkgTitle} numberOfLines={2}>{p.title}</Text>
+                  </View>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        )}
 
         {/* Trending */}
         <View style={styles.section}>
@@ -243,6 +297,10 @@ const styles = StyleSheet.create({
   },
   section: { marginTop: spacing.xl },
   sectionHeader: { paddingHorizontal: spacing.xl, marginBottom: spacing.md },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+  },
   sectionTitle: {
     fontFamily: fonts.displayBold,
     fontSize: 22,
@@ -255,6 +313,69 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: colors.onSurfaceTertiary,
     marginTop: 2,
+  },
+  seeAll: {
+    fontFamily: fonts.displayBold,
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.brandPrimary,
+    letterSpacing: 0.4,
+  },
+  pkgRow: {
+    paddingHorizontal: spacing.xl,
+    gap: spacing.md,
+    paddingRight: spacing.xxl,
+  },
+  pkgCard: {
+    width: 220,
+    height: 280,
+    borderRadius: radius.lg,
+    overflow: "hidden",
+    backgroundColor: colors.surfaceInverse,
+    ...shadows.card,
+  },
+  pkgPrice: {
+    position: "absolute",
+    top: spacing.md,
+    right: spacing.md,
+    backgroundColor: colors.brandSecondary,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radius.sm,
+    alignItems: "center",
+  },
+  pkgPriceLabel: {
+    color: colors.onBrandSecondary,
+    fontFamily: fonts.mono,
+    fontSize: 8,
+    letterSpacing: 1.4,
+  },
+  pkgPriceValue: {
+    color: colors.onBrandSecondary,
+    fontFamily: fonts.displayBold,
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  pkgFooter: {
+    position: "absolute",
+    bottom: spacing.md,
+    left: spacing.md,
+    right: spacing.md,
+  },
+  pkgDur: {
+    color: colors.brandTertiary,
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    letterSpacing: 1.4,
+    marginBottom: 4,
+  },
+  pkgTitle: {
+    color: "#fff",
+    fontFamily: fonts.displayBold,
+    fontSize: 17,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+    lineHeight: 20,
   },
   cardWrap: {
     marginHorizontal: spacing.xl,

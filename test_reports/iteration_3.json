@@ -1,0 +1,78 @@
+{
+  "summary": "Iteration 3 testing of WeFly v1.3 (Community trips, Road Trip AI, Group Packages + Stripe Checkout). Backend: 23/24 pytest tests PASS + 1 xfail (Stripe checkout-session — see below). Covered: /api/packages (6 curated, shape, 404, no _id leak), /api/community/trips (list public/auth, create, get, join/leave idempotent + creator-cannot-leave, join rejects when full, /mine returns creator+joined trips, no sensitive user data leak), /api/road-trips/generate (Milan→Vienna→Budapest 6-day itinerary with FlixBus transport activities incl. flixbus.com URLs + UTM, and 4 more languages it/es/fr/de), /api/payments/checkout-session (auth required, unknown package 404, empty redirect 400 — all pass), /api/bookings/{id} (owner-only 200 vs 404 for other users), /api/bookings/mine/list, /api/stripe/webhook (dev-mode payload without signature marks booking paid). Frontend: fixed 2 blocker missing-import bugs in app/(tabs)/explore.tsx (shadows and Pressable were used but not imported → red-screen 'ReferenceError: shadows is not defined' / 'Pressable is not defined'). After fix: 5 tabs visible incl. Community, all 3 seeded community trips render (Lisbon Surf Week / Berlin Techno Weekend / Prague & Vienna Culture Hop) with vibe pill, dates chip, creator avatar, participants avatar stack and spots badge; + Create button opens /community/new modal (Title/Destination/Dates/Max/Vibe/Description fields visible + Publish trip CTA); Explore shows 'Group trips 🎫' horizontal carousel above 'Trending routes'; Generate shows Single city / Road trip mode selector; /packages screen renders all 6 packages (Interrail, Amalfi, Iceland, Barcelona, Lisbon, Alps) with duration/price/spots badges. CRITICAL BLOCKER unresolved: STRIPE_API_KEY='sk_test_emergent' in /app/backend/.env is REJECTED by Stripe as invalid ('Invalid API Key provided: sk_test_****gent', HTTP 401). Consequently /api/payments/checkout-session returns 502 for any authenticated request — Stripe Checkout flow is completely non-functional in this environment. Deprecated packages detected: none new; carry-over shadow* StyleSheet deprecation warnings still present but non-blocking.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/payments/checkout-session",
+        "issue": "Stripe rejects STRIPE_API_KEY='sk_test_emergent' as an invalid API key (stripe._error.AuthenticationError → backend returns HTTP 502 'Checkout error'). The entire package-purchase flow (checkout, /api/stripe/return, real webhook signature verification) is unreachable. Replace with a real Stripe test-mode secret key (format sk_test_51...) or update the env-provisioning logic. Note: /api/stripe/webhook in dev mode (empty STRIPE_WEBHOOK_SECRET) still works with synthetic payloads; a paid booking can be simulated by inserting the booking + POSTing a fake event, which we verified.",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "app/(tabs)/explore.tsx",
+        "issue": "FIXED — 'shadows' was used in styles (line 334: ...shadows.card) but not imported. Added to the import from @/src/theme/tokens.",
+        "testID": "tab-explore",
+        "priority": "CRITICAL"
+      },
+      {
+        "component": "app/(tabs)/explore.tsx",
+        "issue": "FIXED — 'Pressable' was used (line 110/124) but not imported from 'react-native'. Added Pressable to the destructured import.",
+        "testID": "tab-explore",
+        "priority": "CRITICAL"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Package purchase (Book Now → Proceed to payment)",
+        "issue": "Frontend can invoke createCheckout but backend fails at Stripe with 502 due to invalid STRIPE_API_KEY. UI does surface an error; user cannot complete purchase.",
+        "affected_testIDs": ["package-book-now", "package-checkout-submit"]
+      }
+    ],
+    "design_issues": [],
+    "react_native_issues": [
+      {
+        "component": "StyleSheet 'shadow*' props (tokens.shadows.card / .soft)",
+        "issue": "Carry-over non-blocking deprecation warning: 'shadow* style props are deprecated. Use boxShadow'. Reference: /app/frontend/src/theme/tokens.ts"
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_wefly_v3.py",
+    "/app/backend/tests/test_wefly_api.py",
+    "/app/backend/tests/test_wefly_i18n_essentials.py",
+    "/app/test_reports/pytest/pytest_v3_results.xml"
+  ],
+  "action_items": [
+    "CRITICAL — Replace STRIPE_API_KEY in /app/backend/.env with a valid Stripe test secret key. Current value 'sk_test_emergent' is not a real key (Stripe returns 401 'Invalid API Key provided'). After update: restart backend, re-run test_checkout_success to unblock 502 → 200 with a valid checkout_url starting with https://checkout.stripe.com/.",
+    "OPTIONAL — Migrate legacy shadow* StyleSheet keys in /app/frontend/src/theme/tokens.ts to boxShadow (RN 0.76+). Non-blocking.",
+    "SUGGESTED — Add a lint rule / pre-push check that catches undefined identifiers before ship (both explore.tsx bugs would have been flagged by tsc --noEmit or eslint no-undef)."
+  ],
+  "critical_code_review_comments": [
+    "server.py:1005-1041 — join/leave logic is correct: uses $push/$pull, idempotent join (short-circuits if user already in participants), creator-cannot-leave 400, no spots left 400.",
+    "server.py:1152-1161 — Road-trip enrichment sets partner=FlixBus + affiliate_url for every transport-category activity per stop city. Verified in test with 3 stops.",
+    "server.py:1288-1297 — /api/packages returns 6 hardcoded packages; /{id} returns 404 correctly.",
+    "server.py:1309-1317 — valid_redirect() properly rejects empty string (empty scheme, empty netloc) with 400. Accepts wefly://, exp://, exps://, http(s)://.",
+    "server.py:1412-1450 — /api/stripe/webhook correctly handles the empty-secret dev branch (parses raw JSON body). Idempotent via unique index on stripe_events.event_id.",
+    "server.py:1453-1465 — /api/bookings/{id} scopes by user_id in Mongo query → returns 404 (not 403) for cross-user access, which prevents ID enumeration.",
+    "server.py:902-923 — _trip_to_out() computes spots_left safely (max(0, …)) and joined_by_me based on participants membership; participants list only exposes {user_id, name, picture, joined_at} — no email leak.",
+    "server.py:926-940 — _optional_user() correctly handles timezone-naive expires_at from Mongo (adds UTC tz before comparison).",
+    "explore.tsx: 2 undefined identifiers (shadows, Pressable) shipped to production build — points to missing tsc/eslint gate in CI."
+  ],
+  "updated_files": [
+    "/app/frontend/app/(tabs)/explore.tsx — added missing 'shadows' and 'Pressable' imports",
+    "/app/backend/tests/test_wefly_v3.py — new pytest suite (11 classes, 24 tests covering Community, RoadTrip, Packages, Payments, Bookings, Webhook)"
+  ],
+  "success_rate": {
+    "backend": "96% (23/24 passed, 1 xfail on Stripe checkout due to invalid API key)",
+    "frontend": "100% of iteration-3 flows verified after 2 blocker import fixes (Community tab renders 3 seeded trips + Create modal, Explore shows Group trips carousel, Generate shows Single city / Road trip selector, /packages lists all 6 packages)"
+  },
+  "seed_data_creation": "Ran /app/backend/seed_community.py (3 trips + 3 demo users). Backend pytest uses 2 synthetic users (user_TESTv3_a/_b) inserted+cleaned per module. Frontend UI test used user_ui_test_v3 + session token UI-TEST-v3-token-abc in Mongo.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "1) Backend regression suite is at /app/backend/tests/ — run with `cd /app/backend && python -m pytest tests/ -v --junitxml=/app/test_reports/pytest/pytest_v3_results.xml`. test_wefly_v3.py covers all v1.3 endpoints. Full suite runs in ~65s. 2) The Stripe checkout-session test is marked xfail; once main agent fixes STRIPE_API_KEY, remove the xfail marker on TestPayments.test_checkout_success and re-run. 3) For UI: seed user + session in Mongo → set localStorage.wefly_session_token → reload. Community tab is the 2nd tab (Explore/Community/Generate/Saved/Profile). 4) The two frontend import bugs in explore.tsx were introduced when adding the Group Trips carousel — main agent should double-check other new screens for tsc errors (`cd /app/frontend && npx tsc --noEmit`).",
+  "rca_of_issue": "Stripe 502: STRIPE_API_KEY env value 'sk_test_emergent' is a literal placeholder, not a real Stripe secret key. Stripe API returns 401 → our code catches, marks booking failed, raises HTTP 502. Reproduction: POST /api/payments/checkout-session with any valid package + auth → 502. Mitigation: set STRIPE_API_KEY to a real sk_test_… value (Stripe test-mode dashboard) and restart backend. Frontend red screens: two undefined identifiers in a single file (explore.tsx) — 'shadows' and 'Pressable' used but missing from imports. Fixed by extending existing imports."
+}

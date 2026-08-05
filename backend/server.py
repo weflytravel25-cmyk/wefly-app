@@ -6,13 +6,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Any, Dict
-from urllib.parse import urlencode, quote_plus
+from urllib.parse import urlencode, quote_plus, urlparse, quote
 
 import httpx
+import stripe
 from fastapi import FastAPI, APIRouter, HTTPException, Header, Depends, Request
+from fastapi.responses import RedirectResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 from dotenv import load_dotenv
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
@@ -24,6 +26,11 @@ load_dotenv(ROOT_DIR / ".env")
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
 EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
+STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+PUBLIC_API_URL = os.environ.get("PUBLIC_API_URL", "").rstrip("/")
+
+stripe.api_key = STRIPE_API_KEY
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -848,6 +855,616 @@ async def root():
     return {"service": "WeFly API", "status": "ok"}
 
 
+# ==================================================================
+# COMMUNITY TRIPS  — users organize trips with strangers
+# ==================================================================
+class CommunityTripCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=120)
+    destination: str = Field(min_length=2, max_length=80)
+    country: Optional[str] = None
+    start_date: str  # ISO string yyyy-mm-dd
+    end_date: str
+    max_participants: int = Field(ge=2, le=30)
+    description: str = Field(max_length=1000)
+    vibe: Optional[str] = None  # "chill" | "party" | "cultural" | "adventure"
+    cover_image_url: Optional[str] = None
+
+
+class CommunityTripOut(BaseModel):
+    trip_id: str
+    creator_user_id: str
+    creator_name: str
+    creator_picture: Optional[str] = None
+    title: str
+    destination: str
+    country: Optional[str] = None
+    start_date: str
+    end_date: str
+    max_participants: int
+    description: str
+    vibe: Optional[str] = None
+    cover_image_url: Optional[str] = None
+    participants: List[Dict[str, Any]]
+    participants_count: int
+    spots_left: int
+    created_at: datetime
+    joined_by_me: bool = False
+
+
+DEFAULT_COVERS = {
+    "party": "https://images.unsplash.com/photo-1524824267900-2fa9cbf7a506?auto=format&fit=crop&w=1200&q=80",
+    "chill": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
+    "cultural": "https://images.unsplash.com/photo-1543779090-2b06f7515fee?auto=format&fit=crop&w=1200&q=80",
+    "adventure": "https://images.unsplash.com/photo-1533130061792-64b345e4a833?auto=format&fit=crop&w=1200&q=80",
+}
+
+
+def _trip_to_out(doc: Dict[str, Any], me_id: Optional[str]) -> CommunityTripOut:
+    parts = doc.get("participants", []) or []
+    return CommunityTripOut(
+        trip_id=doc["trip_id"],
+        creator_user_id=doc["creator_user_id"],
+        creator_name=doc.get("creator_name", "Traveler"),
+        creator_picture=doc.get("creator_picture"),
+        title=doc["title"],
+        destination=doc["destination"],
+        country=doc.get("country"),
+        start_date=doc["start_date"],
+        end_date=doc["end_date"],
+        max_participants=doc["max_participants"],
+        description=doc["description"],
+        vibe=doc.get("vibe"),
+        cover_image_url=doc.get("cover_image_url"),
+        participants=parts,
+        participants_count=len(parts),
+        spots_left=max(0, doc["max_participants"] - len(parts)),
+        created_at=doc["created_at"],
+        joined_by_me=bool(me_id and any(p.get("user_id") == me_id for p in parts)),
+    )
+
+
+async def _optional_user(request: Request) -> Optional[Dict[str, Any]]:
+    auth = request.headers.get("authorization")
+    if not auth or not auth.startswith("Bearer "):
+        return None
+    token = auth.split(" ", 1)[1].strip()
+    session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not session:
+        return None
+    expires_at = session["expires_at"]
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        return None
+    user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+    return user
+
+
+@api.post("/community/trips", response_model=CommunityTripOut)
+async def create_community_trip(payload: CommunityTripCreate, user=Depends(get_current_user)):
+    trip_id = f"ctrip_{uuid.uuid4().hex[:12]}"
+    cover = payload.cover_image_url or DEFAULT_COVERS.get(payload.vibe or "chill", DEFAULT_COVERS["chill"])
+    doc = {
+        "trip_id": trip_id,
+        "creator_user_id": user["user_id"],
+        "creator_name": user.get("name", "Traveler"),
+        "creator_picture": user.get("picture"),
+        "title": payload.title,
+        "destination": payload.destination,
+        "country": payload.country,
+        "start_date": payload.start_date,
+        "end_date": payload.end_date,
+        "max_participants": payload.max_participants,
+        "description": payload.description,
+        "vibe": payload.vibe,
+        "cover_image_url": cover,
+        "participants": [{
+            "user_id": user["user_id"],
+            "name": user.get("name", "Traveler"),
+            "picture": user.get("picture"),
+            "joined_at": datetime.now(timezone.utc),
+        }],
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.community_trips.insert_one({**doc})
+    doc.pop("_id", None)
+    return _trip_to_out(doc, user["user_id"])
+
+
+@api.get("/community/trips")
+async def list_community_trips(request: Request, limit: int = 50):
+    me = await _optional_user(request)
+    me_id = me["user_id"] if me else None
+    cursor = db.community_trips.find({}, {"_id": 0}).sort("created_at", -1)
+    docs = await cursor.to_list(limit)
+    return {"trips": [_trip_to_out(d, me_id).dict() for d in docs]}
+
+
+@api.get("/community/trips/mine")
+async def list_my_community_trips(user=Depends(get_current_user)):
+    cursor = db.community_trips.find(
+        {"$or": [
+            {"creator_user_id": user["user_id"]},
+            {"participants.user_id": user["user_id"]},
+        ]}, {"_id": 0}
+    ).sort("created_at", -1)
+    docs = await cursor.to_list(200)
+    return {"trips": [_trip_to_out(d, user["user_id"]).dict() for d in docs]}
+
+
+@api.get("/community/trips/{trip_id}", response_model=CommunityTripOut)
+async def get_community_trip(trip_id: str, request: Request):
+    me = await _optional_user(request)
+    me_id = me["user_id"] if me else None
+    doc = await db.community_trips.find_one({"trip_id": trip_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    return _trip_to_out(doc, me_id)
+
+
+@api.post("/community/trips/{trip_id}/join", response_model=CommunityTripOut)
+async def join_community_trip(trip_id: str, user=Depends(get_current_user)):
+    doc = await db.community_trips.find_one({"trip_id": trip_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    parts = doc.get("participants", []) or []
+    if any(p.get("user_id") == user["user_id"] for p in parts):
+        return _trip_to_out(doc, user["user_id"])
+    if len(parts) >= doc["max_participants"]:
+        raise HTTPException(status_code=400, detail="No spots left")
+    new_entry = {
+        "user_id": user["user_id"],
+        "name": user.get("name", "Traveler"),
+        "picture": user.get("picture"),
+        "joined_at": datetime.now(timezone.utc),
+    }
+    await db.community_trips.update_one(
+        {"trip_id": trip_id},
+        {"$push": {"participants": new_entry}},
+    )
+    doc = await db.community_trips.find_one({"trip_id": trip_id}, {"_id": 0})
+    return _trip_to_out(doc, user["user_id"])
+
+
+@api.post("/community/trips/{trip_id}/leave", response_model=CommunityTripOut)
+async def leave_community_trip(trip_id: str, user=Depends(get_current_user)):
+    doc = await db.community_trips.find_one({"trip_id": trip_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    if doc["creator_user_id"] == user["user_id"]:
+        raise HTTPException(status_code=400, detail="Creator cannot leave own trip")
+    await db.community_trips.update_one(
+        {"trip_id": trip_id},
+        {"$pull": {"participants": {"user_id": user["user_id"]}}},
+    )
+    doc = await db.community_trips.find_one({"trip_id": trip_id}, {"_id": 0})
+    return _trip_to_out(doc, user["user_id"])
+
+
+# ==================================================================
+# ROAD TRIP — multi-stop AI itinerary with FlixBus segments
+# ==================================================================
+class RoadTripStop(BaseModel):
+    city: str
+    days: int = Field(ge=1, le=7)
+
+
+class RoadTripGenerateIn(BaseModel):
+    stops: List[RoadTripStop] = Field(min_length=2, max_length=6)
+    budget: str = "smart"
+    interests: List[str] = []
+    departure_city: Optional[str] = None
+    language: str = "en"
+
+
+async def generate_roadtrip_with_gemini(payload: RoadTripGenerateIn) -> Dict[str, Any]:
+    lang_names = {
+        "en": "English", "it": "Italian (Italiano)", "es": "Spanish (Español)",
+        "fr": "French (Français)", "de": "German (Deutsch)",
+    }
+    target_lang = lang_names.get(payload.language, "English")
+    stops_desc = " → ".join([f"{s.city} ({s.days}d)" for s in payload.stops])
+
+    system = (
+        "You are WeFly, a road-trip planner for Gen Z & Millennials. "
+        "You design multi-stop European road trips with FlixBus/train legs between cities. "
+        "For each stop, produce a day-by-day plan. Between stops, include a 'transport' activity "
+        "showing the FlixBus route (e.g. Prague → Vienna, 4h30, €19). "
+        f"ALL user-facing text must be in {target_lang}. Respond in strict JSON only."
+    )
+
+    schema = {
+        "summary": f"string in {target_lang}",
+        "total_estimated_cost_eur": 0.0,
+        "days": [
+            {
+                "day": 1,
+                "title": f"string in {target_lang}",
+                "stop_city": "current city",
+                "activities": [
+                    {
+                        "time": "e.g. 09:00",
+                        "title": f"activity title in {target_lang}",
+                        "description": f"in {target_lang}",
+                        "category": "one of: food, culture, nightlife, nature, transport, stay, shopping, activity, tour, transfer",
+                        "estimated_cost_eur": 0.0,
+                        "location": "neighborhood",
+                        "partner": "OPTIONAL: FlixBus | Booking.com | GetYourGuide | Tripadvisor | Skyscanner | GoOpti"
+                    }
+                ]
+            }
+        ],
+        "recommended_stay": {"name": f"string in {target_lang}", "subtitle": ""},
+        "recommended_transport": {"name": f"e.g. FlixBus multi-city pass", "subtitle": ""},
+        "recommended_tour": {"name": f"string in {target_lang}", "subtitle": ""}
+    }
+
+    interests_str = ", ".join(payload.interests) if payload.interests else "generalist"
+    prompt = (
+        f"Plan a road trip visiting these cities in order (with days per stop): {stops_desc}. "
+        f"Departure city: {payload.departure_city or payload.stops[0].city}. "
+        f"Budget: {payload.budget}. Interests: {interests_str}. "
+        f"For every transition between cities, add a day (or a morning activity) with category='transport', "
+        f"partner='FlixBus', title referring to the bus route (e.g. 'FlixBus: {payload.stops[0].city} → {payload.stops[1].city if len(payload.stops)>1 else '...'}'). "
+        f"Total days = sum of days per stop. Structure days sequentially, marking `stop_city` for each day. "
+        f"ALL text in {target_lang}. Respond ONLY in JSON:\n{json.dumps(schema)}"
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"wefly-rt-{uuid.uuid4().hex[:8]}",
+        system_message=system,
+    ).with_model("gemini", "gemini-3-flash-preview")
+
+    response_text = ""
+    from emergentintegrations.llm.chat import TextDelta, StreamDone
+    async for ev in chat.stream_message(UserMessage(text=prompt)):
+        if isinstance(ev, TextDelta):
+            response_text += ev.content
+        elif isinstance(ev, StreamDone):
+            break
+
+    cleaned = response_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(json)?", "", cleaned).strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if not m:
+            raise HTTPException(status_code=502, detail="AI returned invalid JSON")
+        return json.loads(m.group(0))
+
+
+@api.post("/road-trips/generate")
+async def generate_roadtrip(payload: RoadTripGenerateIn, request: Request):
+    user_id: Optional[str] = None
+    me = await _optional_user(request)
+    if me:
+        user_id = me["user_id"]
+
+    ai_data = await generate_roadtrip_with_gemini(payload)
+    itinerary_id = f"itin_{uuid.uuid4().hex[:12]}"
+    # Enrichment based on last stop city (or per-day if stop_city set)
+    dest_label = " · ".join([s.city for s in payload.stops])
+    enriched_days, essentials = enrich_with_affiliates(ai_data, payload.stops[-1].city, itinerary_id)
+    # Also enrich per-day stop_city-based transport activities
+    for d in enriched_days:
+        stop_city = d.get("stop_city") or payload.stops[-1].city
+        for act in d.get("activities", []) or []:
+            if act.get("category") == "transport":
+                p_name, url = build_affiliate_url("FlixBus", "transport", stop_city, act.get("title", ""), itinerary_id)
+                if url:
+                    act["partner"] = "FlixBus"
+                    act["affiliate_url"] = url
+
+    origin_code = infer_iata(payload.departure_city or payload.stops[0].city)
+    dest_code = infer_iata(payload.stops[-1].city)
+    total_days = sum(s.days for s in payload.stops)
+
+    itin_doc = {
+        "itinerary_id": itinerary_id,
+        "user_id": user_id,
+        "destination": dest_label,
+        "origin_code": origin_code,
+        "destination_code": dest_code,
+        "duration_days": total_days,
+        "budget": payload.budget,
+        "interests": payload.interests,
+        "days": enriched_days,
+        "essentials": [e.dict() for e in essentials],
+        "total_estimated_cost_eur": float(ai_data.get("total_estimated_cost_eur", 0)),
+        "summary": ai_data.get("summary", ""),
+        "created_at": datetime.now(timezone.utc),
+        "saved": False,
+        "trip_type": "road_trip",
+        "stops": [s.dict() for s in payload.stops],
+    }
+    await db.itineraries.insert_one({**itin_doc})
+    itin_doc.pop("_id", None)
+    return itin_doc
+
+
+# ==================================================================
+# GROUP PACKAGES — curated ready-to-buy tours
+# ==================================================================
+GROUP_PACKAGES: List[Dict[str, Any]] = [
+    {
+        "package_id": "interrail-balkans-10",
+        "title": "Interrail Balkans",
+        "subtitle": "10-day rail adventure across 5 countries",
+        "destination": "Ljubljana · Zagreb · Belgrade · Sofia · Athens",
+        "duration_days": 10,
+        "price_eur_cents": 49000,
+        "spots_available": 8,
+        "spots_total": 12,
+        "date_from": "2026-05-14",
+        "date_to": "2026-05-23",
+        "cover_image_url": "https://images.unsplash.com/photo-1509475826633-fed577a2c71b?auto=format&fit=crop&w=1400&q=80",
+        "highlights": ["Interrail Global Pass included", "Hostel accommodation", "Local food tours", "Small group (12 max)"],
+        "vibe": "adventure",
+    },
+    {
+        "package_id": "amalfi-coast-7",
+        "title": "Rome → Amalfi Coast",
+        "subtitle": "Sun, pasta and cliffside sunsets",
+        "destination": "Rome · Naples · Positano · Sorrento",
+        "duration_days": 7,
+        "price_eur_cents": 67000,
+        "spots_available": 3,
+        "spots_total": 10,
+        "date_from": "2026-06-08",
+        "date_to": "2026-06-14",
+        "cover_image_url": "https://images.unsplash.com/photo-1533105079780-92b9be482077?auto=format&fit=crop&w=1400&q=80",
+        "highlights": ["Boat tour to Capri", "Cooking class in Naples", "Boutique B&B stays", "Group dinner every night"],
+        "vibe": "chill",
+    },
+    {
+        "package_id": "iceland-ring-8",
+        "title": "Iceland Ring Road",
+        "subtitle": "Northern lights & geothermal magic",
+        "destination": "Reykjavík · Vík · Höfn · Akureyri",
+        "duration_days": 8,
+        "price_eur_cents": 89000,
+        "spots_available": 6,
+        "spots_total": 8,
+        "date_from": "2026-10-04",
+        "date_to": "2026-10-11",
+        "cover_image_url": "https://images.unsplash.com/photo-1504829857797-ddff29c27927?auto=format&fit=crop&w=1400&q=80",
+        "highlights": ["4x4 group rental", "Aurora forecast alerts", "Blue Lagoon entry", "Local guide included"],
+        "vibe": "adventure",
+    },
+    {
+        "package_id": "barcelona-beach-5",
+        "title": "Barcelona Beach Camp",
+        "subtitle": "Gaudí by day, beach clubs by night",
+        "destination": "Barcelona · Sitges",
+        "duration_days": 5,
+        "price_eur_cents": 39000,
+        "spots_available": 12,
+        "spots_total": 16,
+        "date_from": "2026-07-10",
+        "date_to": "2026-07-14",
+        "cover_image_url": "https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=1400&q=80",
+        "highlights": ["Beachfront hostel", "Tapas tour", "Sagrada Família skip-the-line", "Boat party"],
+        "vibe": "party",
+    },
+    {
+        "package_id": "lisbon-nomad-14",
+        "title": "Lisbon Digital Nomad",
+        "subtitle": "Work from cafés with a view",
+        "destination": "Lisbon · Sintra · Cascais",
+        "duration_days": 14,
+        "price_eur_cents": 82000,
+        "spots_available": 4,
+        "spots_total": 8,
+        "date_from": "2026-04-05",
+        "date_to": "2026-04-18",
+        "cover_image_url": "https://images.unsplash.com/photo-1555881400-74d7acaacd8b?auto=format&fit=crop&w=1400&q=80",
+        "highlights": ["Coworking membership", "Private studio in Alfama", "Surf weekend in Cascais", "Community dinners"],
+        "vibe": "chill",
+    },
+    {
+        "package_id": "alps-ski-3",
+        "title": "Alps Ski Weekend",
+        "subtitle": "Powder, chalets & après-ski",
+        "destination": "Chamonix (Mont Blanc)",
+        "duration_days": 3,
+        "price_eur_cents": 34000,
+        "spots_available": 10,
+        "spots_total": 20,
+        "date_from": "2027-01-16",
+        "date_to": "2027-01-18",
+        "cover_image_url": "https://images.unsplash.com/photo-1551524559-8af4e6624178?auto=format&fit=crop&w=1400&q=80",
+        "highlights": ["3-day lift pass", "Ski rental included", "Shared chalet", "Fondue night"],
+        "vibe": "adventure",
+    },
+]
+
+
+@api.get("/packages")
+async def list_packages():
+    return {"packages": GROUP_PACKAGES}
+
+
+@api.get("/packages/{package_id}")
+async def get_package(package_id: str):
+    for p in GROUP_PACKAGES:
+        if p["package_id"] == package_id:
+            return p
+    raise HTTPException(status_code=404, detail="Not found")
+
+
+# ==================================================================
+# PAYMENTS — Stripe Checkout for packages
+# ==================================================================
+class CheckoutIn(BaseModel):
+    package_id: str
+    billing_email: EmailStr
+    app_redirect_url: str
+
+
+def valid_redirect(value: str) -> bool:
+    p = urlparse(value)
+    if p.scheme in {"exp", "exps"} and p.netloc:
+        return True
+    if p.scheme in {"http", "https"}:
+        return True
+    if p.scheme and p.scheme.isalnum():  # custom scheme e.g. wefly://
+        return True
+    return False
+
+
+@api.post("/payments/checkout-session")
+async def create_checkout(body: CheckoutIn, user=Depends(get_current_user)):
+    if not STRIPE_API_KEY:
+        raise HTTPException(status_code=503, detail="Payments not configured")
+
+    pkg = next((p for p in GROUP_PACKAGES if p["package_id"] == body.package_id), None)
+    if not pkg:
+        raise HTTPException(status_code=404, detail="Unknown package")
+    if not valid_redirect(body.app_redirect_url):
+        raise HTTPException(status_code=400, detail="Invalid redirect")
+
+    booking_id = f"bk_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc)
+    await db.bookings.insert_one({
+        "booking_id": booking_id,
+        "user_id": user["user_id"],
+        "package_id": pkg["package_id"],
+        "package_title": pkg["title"],
+        "amount_eur_cents": pkg["price_eur_cents"],
+        "billing_email": str(body.billing_email),
+        "status": "pending",
+        "created_at": now,
+    })
+
+    success_url = (
+        f"{PUBLIC_API_URL}/api/stripe/return?session_id={{CHECKOUT_SESSION_ID}}"
+        f"&booking_id={booking_id}&redirect_uri={quote(body.app_redirect_url, safe='')}"
+    )
+    cancel_url = f"{PUBLIC_API_URL}/api/stripe/cancel"
+
+    try:
+        session = stripe.checkout.Session.create(
+            mode="payment",
+            line_items=[{
+                "price_data": {
+                    "currency": "eur",
+                    "unit_amount": pkg["price_eur_cents"],
+                    "product_data": {
+                        "name": pkg["title"],
+                        "description": f"WeFly · {pkg['destination']} · {pkg['duration_days']} days",
+                    },
+                },
+                "quantity": 1,
+            }],
+            customer_email=str(body.billing_email),
+            success_url=success_url,
+            cancel_url=cancel_url,
+            metadata={"booking_id": booking_id, "user_id": user["user_id"]},
+        )
+    except Exception as e:
+        logger.exception("Stripe session create failed")
+        await db.bookings.update_one({"booking_id": booking_id}, {"$set": {"status": "failed"}})
+        raise HTTPException(status_code=502, detail=f"Checkout error: {e}")
+
+    await db.bookings.update_one(
+        {"booking_id": booking_id},
+        {"$set": {"stripe_session_id": session.id}},
+    )
+    return {"booking_id": booking_id, "checkout_url": session.url}
+
+
+@api.get("/stripe/return")
+async def stripe_return(session_id: str, booking_id: str, redirect_uri: str):
+    if not valid_redirect(redirect_uri):
+        raise HTTPException(status_code=400, detail="Invalid redirect")
+    try:
+        session = stripe.checkout.Session.retrieve(session_id)
+    except Exception:
+        raise HTTPException(status_code=502, detail="Session retrieve failed")
+    if session.metadata.get("booking_id") != booking_id:
+        raise HTTPException(status_code=400, detail="Booking mismatch")
+
+    # In test mode without a webhook secret we optimistically mark paid based on Stripe's session state
+    if session.get("payment_status") == "paid":
+        await db.bookings.update_one(
+            {"booking_id": booking_id, "status": {"$ne": "paid"}},
+            {"$set": {
+                "status": "paid",
+                "stripe_payment_intent_id": session.get("payment_intent"),
+                "paid_at": datetime.now(timezone.utc),
+            }},
+        )
+
+    separator = "&" if "?" in redirect_uri else "?"
+    return RedirectResponse(f"{redirect_uri}{separator}session_id={quote(session_id)}&booking_id={quote(booking_id)}")
+
+
+@api.get("/stripe/cancel")
+async def stripe_cancel():
+    return {"message": "Payment cancelled"}
+
+
+@api.post("/stripe/webhook")
+async def stripe_webhook(request: Request):
+    payload = await request.body()
+    signature = request.headers.get("stripe-signature", "")
+    event: Dict[str, Any]
+    if STRIPE_WEBHOOK_SECRET:
+        try:
+            event = stripe.Webhook.construct_event(payload, signature, STRIPE_WEBHOOK_SECRET)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid signature")
+    else:
+        try:
+            event = json.loads(payload.decode("utf-8"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid payload")
+
+    event_id = event.get("id", f"evt_{uuid.uuid4().hex}")
+    try:
+        await db.stripe_events.insert_one({
+            "event_id": event_id,
+            "type": event.get("type"),
+            "received_at": datetime.now(timezone.utc),
+        })
+    except Exception:
+        return {"received": True, "duplicate": True}
+
+    if event.get("type") == "checkout.session.completed":
+        session = (event.get("data") or {}).get("object") or {}
+        booking_id = ((session.get("metadata") or {}).get("booking_id"))
+        if booking_id and session.get("payment_status") == "paid":
+            await db.bookings.update_one(
+                {"booking_id": booking_id, "status": {"$ne": "paid"}},
+                {"$set": {
+                    "status": "paid",
+                    "stripe_payment_intent_id": session.get("payment_intent"),
+                    "paid_at": datetime.now(timezone.utc),
+                }},
+            )
+    return {"received": True}
+
+
+@api.get("/bookings/{booking_id}")
+async def get_booking(booking_id: str, user=Depends(get_current_user)):
+    doc = await db.bookings.find_one({"booking_id": booking_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    return doc
+
+
+@api.get("/bookings/mine/list")
+async def list_my_bookings(user=Depends(get_current_user)):
+    cursor = db.bookings.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1)
+    items = await cursor.to_list(100)
+    return {"bookings": items}
+
+
 # ------------------------------------------------------------------
 # App wiring
 # ------------------------------------------------------------------
@@ -871,6 +1488,13 @@ async def on_startup():
     await db.user_sessions.create_index("expires_at", expireAfterSeconds=0)
     await db.itineraries.create_index("itinerary_id", unique=True)
     await db.itineraries.create_index("user_id")
+    await db.community_trips.create_index("trip_id", unique=True)
+    await db.community_trips.create_index("creator_user_id")
+    await db.community_trips.create_index("participants.user_id")
+    await db.bookings.create_index("booking_id", unique=True)
+    await db.bookings.create_index("user_id")
+    await db.bookings.create_index("stripe_session_id", unique=True, sparse=True)
+    await db.stripe_events.create_index("event_id", unique=True)
 
 
 @app.on_event("shutdown")

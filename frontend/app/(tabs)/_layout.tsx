@@ -51,6 +51,14 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="community"
+        options={{
+          title: t("community.title"),
+          tabBarIcon: ({ color, size }) => <Ionicons name="people-outline" size={size} color={color} />,
+          tabBarButtonTestID: "tab-community",
+        }}
+      />
+      <Tabs.Screen
         name="generate"
         options={{
           title: t("tab.generate"),

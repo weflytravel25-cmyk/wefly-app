@@ -94,6 +94,40 @@ export const api = {
     }, true),
   unsave: (itinerary_id: string) =>
     request(`/itineraries/${itinerary_id}`, { method: "DELETE" }, true),
+
+  // Road trip
+  generateRoadTrip: (payload: {
+    stops: { city: string; days: number }[];
+    budget: string;
+    interests: string[];
+    departure_city?: string;
+    language?: string;
+  }) => request<any>("/road-trips/generate", { method: "POST", body: JSON.stringify(payload) }, true),
+
+  // Community
+  listCommunityTrips: () => request<{ trips: any[] }>("/community/trips", { method: "GET" }, true),
+  getCommunityTrip: (id: string) => request<any>(`/community/trips/${id}`, { method: "GET" }, true),
+  createCommunityTrip: (payload: any) =>
+    request<any>("/community/trips", { method: "POST", body: JSON.stringify(payload) }, true),
+  joinCommunityTrip: (id: string) =>
+    request<any>(`/community/trips/${id}/join`, { method: "POST" }, true),
+  leaveCommunityTrip: (id: string) =>
+    request<any>(`/community/trips/${id}/leave`, { method: "POST" }, true),
+
+  // Packages
+  listPackages: () => request<{ packages: any[] }>("/packages"),
+  getPackage: (id: string) => request<any>(`/packages/${id}`),
+
+  // Payments
+  createCheckout: (payload: { package_id: string; billing_email: string; app_redirect_url: string }) =>
+    request<{ booking_id: string; checkout_url: string }>(
+      "/payments/checkout-session",
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    ),
+  getBooking: (booking_id: string) =>
+    request<any>(`/bookings/${booking_id}`, { method: "GET" }, true),
+  listMyBookings: () => request<{ bookings: any[] }>("/bookings/mine/list", { method: "GET" }, true),
 };
 
 export { getToken };

@@ -19,10 +19,14 @@ import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const INTEREST_KEYS = ["food", "nightlife", "culture", "nature", "shopping", "adventure", "history", "art"];
 
+type Stop = { city: string; days: string };
+
 export default function Generate() {
   const router = useRouter();
   const params = useLocalSearchParams<{ prefillDestination?: string }>();
   const { t, lang } = useI18n();
+
+  const [mode, setMode] = useState<"single" | "roadtrip">("single");
 
   const BUDGETS = [
     { key: "backpacker", label: t("gen.budget.backpacker"), subtitle: "~€50/day" },
@@ -38,6 +42,24 @@ export default function Generate() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Road trip stops
+  const [stops, setStops] = useState<Stop[]>([
+    { city: "", days: "2" },
+    { city: "", days: "2" },
+  ]);
+
+  const updateStop = (idx: number, patch: Partial<Stop>) => {
+    setStops((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+  };
+  const addStop = () => {
+    if (stops.length >= 6) return;
+    setStops((prev) => [...prev, { city: "", days: "2" }]);
+  };
+  const removeStop = (idx: number) => {
+    if (stops.length <= 2) return;
+    setStops((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   useEffect(() => {
     if (params.prefillDestination && typeof params.prefillDestination === "string") {
       setDestination(params.prefillDestination);
@@ -47,24 +69,38 @@ export default function Generate() {
   const toggleInterest = (k: string) =>
     setInterests((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
 
-  const canSubmit =
-    destination.trim().length >= 2 &&
-    Number(duration) >= 1 &&
-    Number(duration) <= 14 &&
-    !loading;
+  const canSubmit = !loading && (
+    mode === "single"
+      ? destination.trim().length >= 2 && Number(duration) >= 1 && Number(duration) <= 14
+      : stops.every((s) => s.city.trim().length >= 2 && Number(s.days) >= 1) && stops.length >= 2
+  );
 
   const submit = async () => {
     setError(null);
     setLoading(true);
     try {
-      const result = await api.generate({
-        destination: destination.trim(),
-        duration_days: Math.min(14, Math.max(1, parseInt(duration, 10) || 3)),
-        budget,
-        interests,
-        departure_city: departureCity.trim() || undefined,
-        language: lang,
-      });
+      let result: any;
+      if (mode === "single") {
+        result = await api.generate({
+          destination: destination.trim(),
+          duration_days: Math.min(14, Math.max(1, parseInt(duration, 10) || 3)),
+          budget,
+          interests,
+          departure_city: departureCity.trim() || undefined,
+          language: lang,
+        });
+      } else {
+        result = await api.generateRoadTrip({
+          stops: stops.map((s) => ({
+            city: s.city.trim(),
+            days: Math.max(1, Math.min(7, parseInt(s.days, 10) || 2)),
+          })),
+          budget,
+          interests,
+          departure_city: departureCity.trim() || stops[0].city.trim(),
+          language: lang,
+        });
+      }
       router.push({ pathname: "/itinerary/[id]", params: { id: result.itinerary_id } });
     } catch (e: any) {
       setError(e?.message || t("gen.error"));
@@ -90,22 +126,122 @@ export default function Generate() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Destination */}
-          <View style={styles.field}>
-            <Text style={styles.label}>{t("gen.field.dest")}</Text>
-            <View style={styles.inputWrap}>
-              <Ionicons name="location-outline" size={18} color={colors.onSurfaceTertiary} />
-              <TextInput
-                testID="input-destination"
-                value={destination}
-                onChangeText={setDestination}
-                placeholder={t("gen.ph.dest")}
-                placeholderTextColor={colors.onSurfaceTertiary}
-                style={styles.input}
-                autoCapitalize="words"
-              />
-            </View>
+          {/* Mode selector */}
+          <View style={styles.modeSelector}>
+            <Pressable
+              onPress={() => setMode("single")}
+              style={[styles.modeBtn, mode === "single" && styles.modeBtnActive]}
+              testID="mode-single"
+            >
+              <Ionicons name="location" size={14} color={mode === "single" ? colors.onBrandSecondary : colors.onSurfaceTertiary} />
+              <Text style={[styles.modeText, mode === "single" && styles.modeTextActive]}>
+                {t("roadtrip.single.tab")}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setMode("roadtrip")}
+              style={[styles.modeBtn, mode === "roadtrip" && styles.modeBtnActive]}
+              testID="mode-roadtrip"
+            >
+              <Ionicons name="git-network" size={14} color={mode === "roadtrip" ? colors.onBrandSecondary : colors.onSurfaceTertiary} />
+              <Text style={[styles.modeText, mode === "roadtrip" && styles.modeTextActive]}>
+                {t("roadtrip.tab")}
+              </Text>
+            </Pressable>
           </View>
+
+          {mode === "single" ? (
+            <>
+              {/* Destination */}
+              <View style={styles.field}>
+                <Text style={styles.label}>{t("gen.field.dest")}</Text>
+                <View style={styles.inputWrap}>
+                  <Ionicons name="location-outline" size={18} color={colors.onSurfaceTertiary} />
+                  <TextInput
+                    testID="input-destination"
+                    value={destination}
+                    onChangeText={setDestination}
+                    placeholder={t("gen.ph.dest")}
+                    placeholderTextColor={colors.onSurfaceTertiary}
+                    style={styles.input}
+                    autoCapitalize="words"
+                  />
+                </View>
+              </View>
+
+              {/* Duration */}
+              <View style={styles.field}>
+                <Text style={styles.label}>{t("gen.field.dur")}</Text>
+                <View style={styles.inputWrap}>
+                  <Ionicons name="calendar-outline" size={18} color={colors.onSurfaceTertiary} />
+                  <TextInput
+                    testID="input-duration"
+                    value={duration}
+                    onChangeText={(v) => setDuration(v.replace(/[^0-9]/g, ""))}
+                    placeholder="3"
+                    placeholderTextColor={colors.onSurfaceTertiary}
+                    keyboardType="number-pad"
+                    style={styles.input}
+                    maxLength={2}
+                  />
+                </View>
+              </View>
+            </>
+          ) : (
+            <View style={styles.field}>
+              <Text style={styles.label}>{t("roadtrip.stops")}</Text>
+              {stops.map((s, i) => (
+                <View key={i} style={styles.stopRow}>
+                  <View style={styles.stopNumber}>
+                    <Text style={styles.stopNumberText}>{i + 1}</Text>
+                  </View>
+                  <View style={[styles.inputWrap, { flex: 1, marginRight: spacing.sm }]}>
+                    <Ionicons name="pin-outline" size={16} color={colors.onSurfaceTertiary} />
+                    <TextInput
+                      testID={`stop-city-${i}`}
+                      value={s.city}
+                      onChangeText={(v) => updateStop(i, { city: v })}
+                      placeholder={i === 0 ? "Milan" : i === 1 ? "Vienna" : "Budapest"}
+                      placeholderTextColor={colors.onSurfaceTertiary}
+                      style={styles.input}
+                      autoCapitalize="words"
+                    />
+                  </View>
+                  <View style={[styles.inputWrap, { width: 78 }]}>
+                    <TextInput
+                      testID={`stop-days-${i}`}
+                      value={s.days}
+                      onChangeText={(v) => updateStop(i, { days: v.replace(/[^0-9]/g, "") })}
+                      keyboardType="number-pad"
+                      style={styles.input}
+                      maxLength={1}
+                    />
+                    <Text style={styles.daysUnit}>d</Text>
+                  </View>
+                  {stops.length > 2 && (
+                    <Pressable
+                      onPress={() => removeStop(i)}
+                      hitSlop={8}
+                      style={styles.stopRemove}
+                      testID={`stop-remove-${i}`}
+                    >
+                      <Ionicons name="close" size={16} color={colors.error} />
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+              {stops.length < 6 && (
+                <Pressable
+                  onPress={addStop}
+                  style={styles.addStopBtn}
+                  testID="add-stop-btn"
+                >
+                  <Ionicons name="add-circle-outline" size={18} color={colors.brandPrimary} />
+                  <Text style={styles.addStopText}>{t("roadtrip.add.stop")}</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
 
           {/* Departure */}
           <View style={styles.field}>
@@ -120,24 +256,6 @@ export default function Generate() {
                 placeholderTextColor={colors.onSurfaceTertiary}
                 style={styles.input}
                 autoCapitalize="words"
-              />
-            </View>
-          </View>
-
-          {/* Duration */}
-          <View style={styles.field}>
-            <Text style={styles.label}>{t("gen.field.dur")}</Text>
-            <View style={styles.inputWrap}>
-              <Ionicons name="calendar-outline" size={18} color={colors.onSurfaceTertiary} />
-              <TextInput
-                testID="input-duration"
-                value={duration}
-                onChangeText={(v) => setDuration(v.replace(/[^0-9]/g, ""))}
-                placeholder="3"
-                placeholderTextColor={colors.onSurfaceTertiary}
-                keyboardType="number-pad"
-                style={styles.input}
-                maxLength={2}
               />
             </View>
           </View>
@@ -218,8 +336,8 @@ export default function Generate() {
               </>
             ) : (
               <>
-                <Ionicons name="sparkles" size={18} color="#fff" />
-                <Text style={styles.ctaText}>{t("gen.cta")}</Text>
+                <Ionicons name={mode === "roadtrip" ? "git-network" : "sparkles"} size={18} color="#fff" />
+                <Text style={styles.ctaText}>{mode === "roadtrip" ? t("roadtrip.cta") : t("gen.cta")}</Text>
               </>
             )}
           </Pressable>
@@ -254,6 +372,86 @@ const styles = StyleSheet.create({
     lineHeight: 34,
   },
   scroll: { padding: spacing.xl, paddingBottom: spacing.xxxl },
+  modeSelector: {
+    flexDirection: "row",
+    backgroundColor: colors.surfaceTertiary,
+    borderRadius: radius.pill,
+    padding: 4,
+    marginBottom: spacing.lg,
+  },
+  modeBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: radius.pill,
+  },
+  modeBtnActive: { backgroundColor: colors.brandSecondary },
+  modeText: {
+    fontFamily: fonts.displayBold,
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.onSurfaceTertiary,
+    letterSpacing: 0.3,
+  },
+  modeTextActive: { color: colors.onBrandSecondary },
+  stopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  stopNumber: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.brandPrimary,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: spacing.sm,
+  },
+  stopNumberText: {
+    color: colors.brandSecondary,
+    fontFamily: fonts.displayBold,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  daysUnit: {
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    color: colors.onSurfaceTertiary,
+    marginLeft: 2,
+  },
+  stopRemove: {
+    marginLeft: 4,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "#FEF2F2",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addStopBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderStyle: "dashed",
+    alignSelf: "flex-start",
+  },
+  addStopText: {
+    fontFamily: fonts.displayBold,
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.brandPrimary,
+  },
   field: { marginBottom: spacing.xl },
   label: {
     fontFamily: fonts.bodyBold,
