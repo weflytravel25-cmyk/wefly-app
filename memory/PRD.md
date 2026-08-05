@@ -8,21 +8,27 @@ Democratizzare la mobilità giovanile europea con un'app mobile gratuita che gen
 - Giovani lavoratori
 - Appassionati di viaggi low-cost / aviazione
 
-## Core Features (MVP + v1.1)
+## Core Features (MVP + v1.1 + v1.2 + v1.3)
 1. **Login Google (Emergent OAuth)** — accesso rapido, sessione 7 giorni con Bearer token.
-2. **Explore Feed** — destinazioni trending (Paris, Tokyo, Lisbon, Barcelona, Reykjavík) + **11 partner deals**: Booking.com, Expedia, Skyscanner, GetYourGuide, FlixBus, GoOpti, Tripadvisor, Amazon, Revolut, Saily, NordVPN.
-3. **AI Itinerary Generator** — form: destinazione, città partenza, durata (1-14 giorni), budget (Backpacker/Smart/Premium), interessi, **lingua**. Genera itinerario giorno-per-giorno con Gemini 3 Flash in **5 lingue** (EN/IT/ES/FR/DE).
-4. **Trip Essentials** — ogni itinerario include automaticamente **5 servizi essenziali** cliccabili con link affiliate: alloggio (Booking.com), trasporto (Skyscanner/FlixBus), tour (GetYourGuide), connettività (Saily), portafoglio (Revolut).
-5. **Affiliate Links su ogni attività** — ogni voce del programma ha partner e URL affiliate pre-compilato basato sulla categoria (food→Tripadvisor, tour→GetYourGuide, transport→Skyscanner/FlixBus, transfer→GoOpti, shopping→Amazon).
-6. **Itinerary Detail** — Boarding Pass card + Trip Essentials + timeline verticale con badge partner cliccabile su ogni attività.
-7. **Saved Trips** — utente loggato salva/rimuove itinerari.
-8. **Profile** — avatar Google, statistiche, **language switcher (5 lingue)** con modal bottom-sheet, logout.
+2. **Explore Feed** — destinazioni trending + **11 partner deals** + **Group Trips carousel** (4 pacchetti featured).
+3. **AI Itinerary Generator** — form: destinazione, città partenza, durata, budget, interessi, lingua. **Single-city OR Road Trip multi-tappa**.
+4. **Road Trip multi-tappa** — 2-6 tappe con giorni-per-tappa, AI genera itinerario multi-città con **FlixBus tratte** tra tappe (con affiliate URL).
+5. **Trip Essentials + Affiliate Links** su ogni itinerario/attività (11 partner: Booking, Expedia, Skyscanner, GetYourGuide, FlixBus, GoOpti, Tripadvisor, Amazon, Revolut, Saily, NordVPN).
+6. **Community Trips** 🆕 — sezione dedicata dove gli utenti creano viaggi di gruppo aperti a sconosciuti (Tablo-style). Crea/lista/dettaglio/join/leave, vibes (chill/party/cultural/adventure), avatar stack partecipanti, spots-left counter.
+7. **Group Packages ready-to-buy** 🆕 — 6 pacchetti curati (Interrail Balkans, Amalfi Coast, Iceland Ring Road, Barcelona Beach, Lisbon Nomad, Alps Ski) con **Stripe Checkout** (test mode) + booking status polling.
+8. **Itinerary Detail** — Boarding Pass card + Trip Essentials + timeline verticale con badge partner cliccabile.
+9. **Saved Trips** — utente loggato salva/rimuove itinerari.
+10. **Profile** — avatar Google, statistiche, **language switcher (5 lingue)**, logout.
 
 ## i18n
-- Detezione automatica lingua browser/device (fallback EN)
-- Persistenza scelta utente via storage
 - 5 lingue supportate: 🇬🇧 English · 🇮🇹 Italiano · 🇪🇸 Español · 🇫🇷 Français · 🇩🇪 Deutsch
-- La lingua è passata al backend che istruisce Gemini a generare i contenuti localizzati
+- Detezione automatica lingua + persistenza scelta utente
+
+## Backend API endpoints
+- Community: POST /api/community/trips, GET /api/community/trips (public + auth), GET /api/community/trips/{id}, /join, /leave, /mine
+- Road Trip: POST /api/road-trips/generate (multi-stop AI)
+- Packages: GET /api/packages, GET /api/packages/{id}
+- Payments: POST /api/payments/checkout-session, GET /api/stripe/return, POST /api/stripe/webhook, GET /api/stripe/mock-checkout/{id} (dev fallback), GET /api/bookings/{id}, GET /api/bookings/mine/list
 
 ## Design System
 - **Palette**: Deep Graphite `#0B1120` + Cockpit Yellow `#EAB308` + Slate surfaces

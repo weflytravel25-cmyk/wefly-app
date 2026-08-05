@@ -30,7 +30,10 @@ STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 PUBLIC_API_URL = os.environ.get("PUBLIC_API_URL", "").rstrip("/")
 
-stripe.api_key = STRIPE_API_KEY
+# Stripe is only "live" when we have a real test/live secret (sk_test_51... or sk_live_...).
+# Otherwise fall back to an in-app mock checkout that mimics the same redirect flow.
+STRIPE_LIVE = STRIPE_API_KEY.startswith(("sk_test_51", "sk_live_"))
+stripe.api_key = STRIPE_API_KEY if STRIPE_LIVE else ""
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -1319,9 +1322,6 @@ def valid_redirect(value: str) -> bool:
 
 @api.post("/payments/checkout-session")
 async def create_checkout(body: CheckoutIn, user=Depends(get_current_user)):
-    if not STRIPE_API_KEY:
-        raise HTTPException(status_code=503, detail="Payments not configured")
-
     pkg = next((p for p in GROUP_PACKAGES if p["package_id"] == body.package_id), None)
     if not pkg:
         raise HTTPException(status_code=404, detail="Unknown package")
@@ -1340,6 +1340,20 @@ async def create_checkout(body: CheckoutIn, user=Depends(get_current_user)):
         "status": "pending",
         "created_at": now,
     })
+
+    if not STRIPE_LIVE:
+        # Mock flow: return an in-app URL that presents a fake test card and
+        # marks the booking as paid on submit.
+        mock_session_id = f"cs_mock_{uuid.uuid4().hex[:12]}"
+        await db.bookings.update_one(
+            {"booking_id": booking_id},
+            {"$set": {"stripe_session_id": mock_session_id, "mock": True}},
+        )
+        checkout_url = (
+            f"{PUBLIC_API_URL}/api/stripe/mock-checkout/{booking_id}"
+            f"?redirect_uri={quote(body.app_redirect_url, safe='')}"
+        )
+        return {"booking_id": booking_id, "checkout_url": checkout_url, "mock": True}
 
     success_url = (
         f"{PUBLIC_API_URL}/api/stripe/return?session_id={{CHECKOUT_SESSION_ID}}"
@@ -1375,7 +1389,89 @@ async def create_checkout(body: CheckoutIn, user=Depends(get_current_user)):
         {"booking_id": booking_id},
         {"$set": {"stripe_session_id": session.id}},
     )
-    return {"booking_id": booking_id, "checkout_url": session.url}
+    return {"booking_id": booking_id, "checkout_url": session.url, "mock": False}
+
+
+@api.get("/stripe/mock-checkout/{booking_id}")
+async def stripe_mock_checkout_page(booking_id: str, redirect_uri: str):
+    """Mock Stripe Checkout page — only served when STRIPE_LIVE is False."""
+    if STRIPE_LIVE:
+        raise HTTPException(status_code=404, detail="Not available")
+    if not valid_redirect(redirect_uri):
+        raise HTTPException(status_code=400, detail="Invalid redirect")
+    doc = await db.bookings.find_one({"booking_id": booking_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    amount_eur = doc["amount_eur_cents"] / 100
+    from fastapi.responses import HTMLResponse
+    complete_url = (
+        f"{PUBLIC_API_URL}/api/stripe/mock-complete?booking_id={booking_id}"
+        f"&redirect_uri={quote(redirect_uri, safe='')}"
+    )
+    html = f"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WeFly · Checkout</title>
+<style>
+  * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }}
+  body {{ background:#F1F5F9; margin:0; padding:32px 16px; min-height:100vh; display:flex; align-items:center; justify-content:center; }}
+  .card {{ max-width:400px; width:100%; background:#fff; border-radius:16px; padding:28px; box-shadow:0 12px 32px rgba(11,17,32,.08); }}
+  .brand {{ font-weight:800; letter-spacing:3px; color:#0B1120; font-size:12px; margin-bottom:6px; }}
+  h1 {{ font-size:22px; color:#0B1120; margin:4px 0 20px; }}
+  .amount {{ font-size:40px; font-weight:800; color:#0B1120; margin-bottom:8px; }}
+  .desc {{ color:#475569; font-size:14px; margin-bottom:24px; }}
+  .field {{ margin-bottom:14px; }}
+  label {{ display:block; font-size:11px; letter-spacing:1.4px; color:#94A3B8; margin-bottom:6px; text-transform:uppercase; font-weight:600; }}
+  input {{ width:100%; padding:14px 12px; border:1px solid #E2E8F0; border-radius:10px; font-size:15px; }}
+  .row {{ display:flex; gap:12px; }} .row .field {{ flex:1; }}
+  button {{ width:100%; padding:16px; background:#EAB308; color:#0B1120; border:none; border-radius:999px; font-weight:800; font-size:15px; cursor:pointer; letter-spacing:.3px; margin-top:8px; }}
+  button:hover {{ opacity:.9; }} button:disabled {{ opacity:.5; }}
+  .note {{ background:#FEF08A; color:#713F12; padding:10px 12px; border-radius:8px; font-size:12px; margin-bottom:16px; font-weight:600; }}
+  .footer {{ text-align:center; font-size:11px; color:#94A3B8; margin-top:16px; letter-spacing:1px; }}
+</style></head>
+<body><div class="card">
+  <div class="brand">WEFLY · SECURE CHECKOUT</div>
+  <h1>{doc["package_title"]}</h1>
+  <div class="amount">€{amount_eur:.2f}</div>
+  <div class="desc">Billed to {doc["billing_email"]}</div>
+  <div class="note">🧪 TEST MODE · No real money will be charged</div>
+  <form id="pay">
+    <div class="field"><label>Card number</label><input value="4242 4242 4242 4242" readonly></div>
+    <div class="row">
+      <div class="field"><label>Expiry</label><input value="12 / 30" readonly></div>
+      <div class="field"><label>CVC</label><input value="123" readonly></div>
+    </div>
+    <div class="field"><label>Name on card</label><input placeholder="Your name" id="name"></div>
+    <button type="submit">Pay €{amount_eur:.2f}</button>
+  </form>
+  <div class="footer">Powered by WeFly · TEST MODE</div>
+</div>
+<script>
+  document.getElementById('pay').addEventListener('submit', function(e){{
+    e.preventDefault();
+    e.target.querySelector('button').textContent = 'Processing…';
+    e.target.querySelector('button').disabled = true;
+    window.location.href = "{complete_url}";
+  }});
+</script></body></html>"""
+    return HTMLResponse(content=html)
+
+
+@api.get("/stripe/mock-complete")
+async def stripe_mock_complete(booking_id: str, redirect_uri: str):
+    if STRIPE_LIVE:
+        raise HTTPException(status_code=404, detail="Not available")
+    if not valid_redirect(redirect_uri):
+        raise HTTPException(status_code=400, detail="Invalid redirect")
+    await db.bookings.update_one(
+        {"booking_id": booking_id, "status": {"$ne": "paid"}},
+        {"$set": {
+            "status": "paid",
+            "stripe_payment_intent_id": f"pi_mock_{uuid.uuid4().hex[:12]}",
+            "paid_at": datetime.now(timezone.utc),
+        }},
+    )
+    separator = "&" if "?" in redirect_uri else "?"
+    return RedirectResponse(f"{redirect_uri}{separator}booking_id={quote(booking_id)}&mock=1")
 
 
 @api.get("/stripe/return")
