@@ -4,6 +4,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
+import { useI18n } from "@/src/i18n";
 import BoardingPassCard from "@/src/components/BoardingPassCard";
 import { colors, spacing, fonts, radius } from "@/src/theme/tokens";
 
@@ -12,6 +13,7 @@ export default function Saved() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const router = useRouter();
+  const { t } = useI18n();
 
   const load = useCallback(async () => {
     try {
@@ -35,8 +37,8 @@ export default function Saved() {
   return (
     <View style={styles.root} testID="saved-screen">
       <SafeAreaView edges={["top"]} style={styles.header}>
-        <Text style={styles.kicker}>MY FLIGHT LOG</Text>
-        <Text style={styles.title}>Saved trips</Text>
+        <Text style={styles.kicker}>{t("saved.kicker")}</Text>
+        <Text style={styles.title}>{t("saved.title")}</Text>
       </SafeAreaView>
 
       <ScrollView
@@ -59,9 +61,9 @@ export default function Saved() {
             <View style={styles.emptyIcon}>
               <Ionicons name="airplane-outline" size={48} color={colors.brandSecondary} />
             </View>
-            <Text style={styles.emptyTitle}>Nessun volo in programma</Text>
+            <Text style={styles.emptyTitle}>{t("saved.empty.title")}</Text>
             <Text style={styles.emptyText}>
-              Genera il tuo primo itinerario AI e salvalo qui per averlo sempre a portata di mano.
+              {t("saved.empty.text")}
             </Text>
             <Pressable
               style={styles.emptyCta}
@@ -69,7 +71,7 @@ export default function Saved() {
               testID="empty-generate-cta"
             >
               <Ionicons name="sparkles" size={16} color="#fff" />
-              <Text style={styles.emptyCtaText}>Generate a trip</Text>
+              <Text style={styles.emptyCtaText}>{t("saved.empty.cta")}</Text>
             </Pressable>
           </View>
         ) : (

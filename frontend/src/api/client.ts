@@ -83,6 +83,7 @@ export const api = {
     budget: string;
     interests: string[];
     departure_city?: string;
+    language?: string;
   }) => request<any>("/itineraries/generate", { method: "POST", body: JSON.stringify(payload) }, true),
   getItinerary: (id: string) => request<any>(`/itineraries/${id}`),
   listMine: () => request<{ itineraries: any[] }>("/itineraries/mine/list", { method: "GET" }, true),

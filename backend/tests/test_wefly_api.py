@@ -32,9 +32,18 @@ class TestHealthAndExplore:
         assert r.status_code == 200
         deals = r.json()["deals"]
         partners = {d["partner"] for d in deals}
-        assert {"Booking.com", "GetYourGuide", "Omio"}.issubset(partners)
+        expected = {
+            "Booking.com", "Expedia", "Skyscanner", "GetYourGuide",
+            "FlixBus", "GoOpti", "Tripadvisor", "Amazon",
+            "Revolut", "Saily", "NordVPN",
+        }
+        missing = expected - partners
+        assert not missing, f"Missing partners: {missing}. Got: {partners}"
+        assert len(deals) == 11, f"Expected 11 partner deals, got {len(deals)}"
         for d in deals:
             assert d.get("url", "").startswith("http")
+            for k in ("title", "subtitle", "cta", "color"):
+                assert k in d, f"deal missing key {k}"
 
 
 # ---------- Auth ----------

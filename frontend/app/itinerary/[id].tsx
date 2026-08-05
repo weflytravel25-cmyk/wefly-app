@@ -6,12 +6,14 @@ import {
   ScrollView,
   Pressable,
   ActivityIndicator,
+  Linking,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import BoardingPassCard from "@/src/components/BoardingPassCard";
+import { useI18n } from "@/src/i18n";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const CATEGORY_ICONS: Record<string, any> = {
@@ -26,11 +28,33 @@ const CATEGORY_ICONS: Record<string, any> = {
   history: "book-outline",
   art: "color-palette-outline",
   adventure: "compass-outline",
+  tour: "ticket-outline",
+  transfer: "car-outline",
 };
+
+const PARTNER_COLORS: Record<string, string> = {
+  "Booking.com": "#003580",
+  "Expedia": "#FDB714",
+  "Skyscanner": "#0770E3",
+  "GetYourGuide": "#FF5533",
+  "FlixBus": "#73D700",
+  "GoOpti": "#00A9E0",
+  "Tripadvisor": "#00AF87",
+  "Amazon": "#FF9900",
+  "Revolut": "#0075EB",
+  "Saily": "#4C3FC0",
+  "NordVPN": "#4687FF",
+};
+
+function openUrl(url?: string | null) {
+  if (!url) return;
+  Linking.openURL(url).catch(() => {});
+}
 
 export default function ItineraryDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { t } = useI18n();
   const [itin, setItin] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -70,10 +94,12 @@ export default function ItineraryDetail() {
     return (
       <View style={styles.loadingRoot}>
         <ActivityIndicator size="large" color={colors.brandSecondary} />
-        <Text style={styles.loadingText}>Calculating route…</Text>
+        <Text style={styles.loadingText}>{t("gen.loading")}</Text>
       </View>
     );
   }
+
+  const essentials = itin.essentials || [];
 
   return (
     <View style={styles.root} testID="itinerary-detail">
@@ -86,7 +112,7 @@ export default function ItineraryDetail() {
         >
           <Ionicons name="chevron-back" size={22} color={colors.onSurface} />
         </Pressable>
-        <Text style={styles.headerTitle}>Flight plan</Text>
+        <Text style={styles.headerTitle}>{t("itin.header")}</Text>
         <Pressable
           onPress={toggleSave}
           disabled={saving}
@@ -114,16 +140,50 @@ export default function ItineraryDetail() {
 
         {itin.summary ? (
           <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>YOUR TRIP</Text>
+            <Text style={styles.summaryLabel}>{t("itin.summary")}</Text>
             <Text style={styles.summaryText}>{itin.summary}</Text>
           </View>
         ) : null}
 
+        {/* Trip Essentials */}
+        {essentials.length > 0 && (
+          <View style={styles.essentialsBlock}>
+            <View style={styles.essentialsHead}>
+              <Text style={styles.essentialsTitle}>{t("itin.essentials")}</Text>
+              <Text style={styles.essentialsSub}>{t("itin.essentials.sub")}</Text>
+            </View>
+            {essentials.map((e: any, i: number) => (
+              <Pressable
+                key={i}
+                onPress={() => openUrl(e.affiliate_url)}
+                style={({ pressed }) => [styles.essentialCard, pressed && { opacity: 0.85 }]}
+                testID={`essential-${e.kind}`}
+              >
+                <View style={[styles.essentialIcon, { backgroundColor: PARTNER_COLORS[e.partner] || colors.brandPrimary }]}>
+                  <Ionicons name={e.icon} size={20} color="#fff" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.essentialName}>{e.name}</Text>
+                  <Text style={styles.essentialSubtitle}>{e.subtitle}</Text>
+                  <View style={styles.essentialPartner}>
+                    <Text style={styles.essentialPartnerText}>{e.partner}</Text>
+                  </View>
+                </View>
+                <View style={styles.essentialCta}>
+                  <Text style={styles.essentialCtaText}>{t("itin.book")}</Text>
+                  <Ionicons name="arrow-forward" size={14} color={colors.onSurface} />
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        )}
+
+        {/* Day-by-day */}
         {itin.days.map((day: any, dIdx: number) => (
           <View key={day.day} style={styles.dayBlock}>
             <View style={styles.dayHeader}>
               <View style={styles.dayBadge}>
-                <Text style={styles.dayBadgeText}>DAY {day.day}</Text>
+                <Text style={styles.dayBadgeText}>{t("itin.day")} {day.day}</Text>
               </View>
               <Text style={styles.dayTitle}>{day.title}</Text>
             </View>
@@ -132,6 +192,7 @@ export default function ItineraryDetail() {
               {day.activities.map((act: any, i: number) => {
                 const isFirst = dIdx === 0 && i === 0;
                 const iconName = CATEGORY_ICONS[act.category] || "location-outline";
+                const hasLink = !!act.affiliate_url;
                 return (
                   <View key={i} style={styles.activityRow}>
                     <View style={styles.nodeCol}>
@@ -144,7 +205,15 @@ export default function ItineraryDetail() {
                       {i !== day.activities.length - 1 && <View style={styles.dashedVert} />}
                     </View>
 
-                    <View style={styles.activityCard}>
+                    <Pressable
+                      onPress={() => hasLink && openUrl(act.affiliate_url)}
+                      disabled={!hasLink}
+                      style={({ pressed }) => [
+                        styles.activityCard,
+                        pressed && hasLink && { opacity: 0.88 },
+                      ]}
+                      testID={`activity-${day.day}-${i}`}
+                    >
                       <View style={styles.actHeader}>
                         <Text style={styles.actTime}>{act.time}</Text>
                         <View style={styles.actCategoryChip}>
@@ -169,7 +238,17 @@ export default function ItineraryDetail() {
                           <Text style={styles.actCost}>€{Math.round(act.estimated_cost_eur)}</Text>
                         )}
                       </View>
-                    </View>
+
+                      {act.partner ? (
+                        <View style={[styles.actPartner, { borderColor: PARTNER_COLORS[act.partner] || colors.brandPrimary }]}>
+                          <View style={[styles.actPartnerDot, { backgroundColor: PARTNER_COLORS[act.partner] || colors.brandPrimary }]} />
+                          <Text style={styles.actPartnerText}>
+                            {t("itin.book")} · {act.partner}
+                          </Text>
+                          <Ionicons name="open-outline" size={12} color={colors.onSurfaceTertiary} />
+                        </View>
+                      ) : null}
+                    </Pressable>
                   </View>
                 );
               })}
@@ -179,9 +258,7 @@ export default function ItineraryDetail() {
 
         <View style={styles.footerNote}>
           <Ionicons name="sparkles" size={14} color={colors.brandSecondary} />
-          <Text style={styles.footerText}>
-            AI-generated with Gemini · Prices are estimates
-          </Text>
+          <Text style={styles.footerText}>{t("itin.footer")}</Text>
         </View>
 
         <View style={{ height: 80 }} />
@@ -243,6 +320,83 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
+
+  // Essentials
+  essentialsBlock: { marginTop: spacing.xxl },
+  essentialsHead: { marginBottom: spacing.md },
+  essentialsTitle: {
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    letterSpacing: 2,
+    color: colors.brandSecondary,
+    marginBottom: 4,
+  },
+  essentialsSub: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.onSurfaceTertiary,
+  },
+  essentialCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    padding: spacing.md,
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.md,
+    marginBottom: spacing.sm,
+    ...shadows.soft,
+  },
+  essentialIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  essentialName: {
+    fontFamily: fonts.displayBold,
+    fontSize: 15,
+    fontWeight: "700",
+    color: colors.onSurface,
+  },
+  essentialSubtitle: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.onSurfaceTertiary,
+    marginTop: 2,
+  },
+  essentialPartner: {
+    alignSelf: "flex-start",
+    marginTop: 6,
+    backgroundColor: colors.surfaceTertiary,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.sm,
+  },
+  essentialPartnerText: {
+    fontFamily: fonts.mono,
+    fontSize: 9,
+    letterSpacing: 1,
+    color: colors.onSurfaceTertiary,
+  },
+  essentialCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    backgroundColor: colors.brandSecondary,
+    borderRadius: radius.pill,
+  },
+  essentialCtaText: {
+    fontFamily: fonts.displayBold,
+    fontSize: 11,
+    fontWeight: "800",
+    color: colors.onBrandSecondary,
+    letterSpacing: 0.5,
+  },
+
+  // Days
   dayBlock: { marginTop: spacing.xxl },
   dayHeader: { marginBottom: spacing.md },
   dayBadge: {
@@ -359,6 +513,29 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     color: colors.brandPrimary,
   },
+  actPartner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: spacing.md,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    borderStyle: "dashed",
+  },
+  actPartnerDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  actPartnerText: {
+    flex: 1,
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    color: colors.onSurfaceSecondary,
+    letterSpacing: 0.3,
+    fontWeight: "700",
+  },
   footerNote: {
     flexDirection: "row",
     alignItems: "center",
@@ -371,5 +548,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: colors.onSurfaceTertiary,
     letterSpacing: 1,
+    textAlign: "center",
   },
 });

@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 2 testing of WeFly Travel MVP (11 partner deals, i18n 5 languages, essentials block, affiliate URL enrichment). Backend: 28/28 pytest tests PASS (100%) in 63s — includes the original 16 regression tests + 12 new tests covering: 11-partner /api/explore/deals shape (Booking.com, Expedia, Skyscanner, GetYourGuide, FlixBus, GoOpti, Tripadvisor, Amazon, Revolut, Saily, NordVPN), multi-language Gemini generation for all 5 languages (en/it/es/fr/de) with heuristic hint checks, essentials array with >=5 items covering all required kinds (stay/transport/tour/connectivity/finance), essentials field validation (kind, name, subtitle, partner, https affiliate_url, icon), activity affiliate enrichment based on category with destination pre-filled in URLs, language default falls back to English, saved itinerary preserves essentials + affiliate URLs after POST /save + GET. Frontend: on web preview, verified (a) after seeding a synthetic session token in localStorage the app enters Explore with 5 trending cards, (b) Profile → Language row opens a modal exposing all 5 language options (lang-option-en/it/es/fr/de all visible), (c) selecting Italian instantly re-renders every string in Italian (PROFILO PASSEGGERO, REGISTRO DI VOLO, PREFERENZE, Lingua, Valuta, Esci, Viaggi salvati, Destinazioni, Piani AI — screenshot captured), (d) Generate flow with lang=en produces an itinerary that renders a 'TRIP ESSENTIALS' section with 5 clickable partner cards (essential-stay/transport/tour/connectivity/finance all visible) and 11 activity cards with 'Book · <Partner>' footers (Pressable → Linking.openURL wired). No React Native red screen errors. Boarding pass renders MXP → BCN correctly with cost. Language switch persists via storage.setItem('wefly_lang'). No blocker issues found.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {
+        "component": "StyleSheet shadow* keys",
+        "issue": "Non-blocking deprecation warnings still present from previous iteration ('shadow*' style props are deprecated. Use 'boxShadow'). Reference: /app/frontend/src/theme/tokens.ts (shadows.card/soft) used by essentialCard, activityCard, rowCard etc."
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_wefly_api.py",
+    "/app/backend/tests/test_wefly_i18n_essentials.py",
+    "/app/backend/tests/conftest.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "OPTIONAL — Migrate legacy 'shadow*' StyleSheet keys in /app/frontend/src/theme/tokens.ts to the new 'boxShadow' prop (React Native 0.76+). Non-blocking."
+  ],
+  "critical_code_review_comments": [
+    "server.py:264-353 — PARTNER_DEALS correctly lists all 11 platforms from the business plan with title/subtitle/cta/url/color.",
+    "server.py:495-528 — build_affiliate_url() covers all 11 partners + inference by category (stay/food/tour/flight/bus/transfer/shopping). URLs are pre-filled search endpoints on public partner sites (mocked affiliate flow, matches spec).",
+    "server.py:531-609 — enrich_with_affiliates() attaches partner+affiliate_url to every activity and ALWAYS appends 5 essentials (stay/transport/tour from AI recommendations + hardcoded connectivity+finance). Transport partner is inferred correctly by keyword (bus→FlixBus, train/rail/tgv/treno→Skyscanner fallback, else Skyscanner).",
+    "server.py:383-455 — generate_with_gemini() forces localization in the system message and schema; keeps JSON keys in English; strips ```json fences before parsing; falls back to regex-extracted JSON if raw parse fails.",
+    "server.py:640 — essentials stored as list of dicts (via e.dict()) so Mongo round-trip preserves all fields.",
+    "i18n/index.tsx — All 5 dictionaries complete for the same key surface (login/tab/explore/gen/itin/saved/profile). detectDefaultLang uses expo-localization then falls back to 'en'. Storage persistence via storage.getItem/setItem.",
+    "itinerary/[id].tsx — Renders TRIP ESSENTIALS between summary and days; each essential is Pressable → Linking.openURL(affiliate_url). Activity partner footer has the required dashed top-border. PARTNER_COLORS map covers all 11 partners.",
+    "profile.tsx — Language modal shows all 5 flags/labels with testID lang-option-<code>; setLang updates i18n context; modal closes on selection.",
+    "generate.tsx:65 — Correctly forwards `language: lang` from the i18n context to /api/itineraries/generate. Regression-safe."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_wefly_api.py (updated deals test to assert 11 partners)",
+    "/app/backend/tests/test_wefly_i18n_essentials.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (28/28)",
+    "frontend": "100% of iteration-2 flows verified (language modal with 5 options, IT switch renders localized copy, TRIP ESSENTIALS + 5 essential-<kind> cards render, activity Book·Partner footers render, no red screens)"
+  },
+  "seed_data_creation": "Backend tests use xdist-safe synthetic user+session prefixed TEST_ via conftest.py (auto-cleaned). Frontend UI test seeded user_ui_iter2 + token UI-TEST-token-iter2-01 in Mongo, cleaned up post-run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend regression suite is at /app/backend/tests/ (test_wefly_api.py + test_wefly_i18n_essentials.py). Run with `cd /app/backend && python -m pytest tests/ -v --junitxml=/app/test_reports/pytest/pytest_results.xml`. Full suite takes ~65s (10+ Gemini calls in parallel via xdist -n 2). For frontend web auth: seed user+session in Mongo, set localStorage['wefly_session_token']=<token>, reload. To assert i18n on the page, compare against UPPERCASE forms (headers like PREFERENZE, REGISTRO DI VOLO) — the Profile screen uses uppercase for the section labels via textTransform. The essentials block appears only AFTER the itinerary detail loads (~15-30s Gemini latency).",
+  "rca_of_issue": "N/A — no functional bugs. Only carry-over non-blocking React Native shadow* deprecation warning from iteration 1."
+}

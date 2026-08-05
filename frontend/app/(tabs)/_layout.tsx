@@ -4,10 +4,12 @@ import { Platform, View, StyleSheet } from "react-native";
 import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { useI18n } from "@/src/i18n";
 import { colors, fonts } from "@/src/theme/tokens";
 
 export default function TabsLayout() {
   const { user, loading } = useAuth();
+  const { t } = useI18n();
 
   if (loading) return null;
   if (!user) return <Redirect href="/login" />;
@@ -43,7 +45,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="explore"
         options={{
-          title: "Explore",
+          title: t("tab.explore"),
           tabBarIcon: ({ color, size }) => <Ionicons name="compass-outline" size={size} color={color} />,
           tabBarButtonTestID: "tab-explore",
         }}
@@ -51,7 +53,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="generate"
         options={{
-          title: "Generate",
+          title: t("tab.generate"),
           tabBarIcon: ({ color, size }) => <Ionicons name="sparkles-outline" size={size} color={color} />,
           tabBarButtonTestID: "tab-generate",
         }}
@@ -59,7 +61,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="saved"
         options={{
-          title: "Saved",
+          title: t("tab.saved"),
           tabBarIcon: ({ color, size }) => <Ionicons name="bookmark-outline" size={size} color={color} />,
           tabBarButtonTestID: "tab-saved",
         }}
@@ -67,7 +69,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: "Profile",
+          title: t("tab.profile"),
           tabBarIcon: ({ color, size }) => <Ionicons name="person-circle-outline" size={size} color={color} />,
           tabBarButtonTestID: "tab-profile",
         }}

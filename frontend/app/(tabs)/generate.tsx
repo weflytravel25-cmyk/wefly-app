@@ -14,28 +14,21 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
+import { useI18n } from "@/src/i18n";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
-const BUDGETS = [
-  { key: "backpacker", label: "Backpacker", subtitle: "~€50/day" },
-  { key: "smart", label: "Smart", subtitle: "~€120/day" },
-  { key: "premium", label: "Premium", subtitle: "~€250/day" },
-];
-
-const INTERESTS = [
-  { key: "food", label: "Food" },
-  { key: "nightlife", label: "Nightlife" },
-  { key: "culture", label: "Culture" },
-  { key: "nature", label: "Nature" },
-  { key: "shopping", label: "Shopping" },
-  { key: "adventure", label: "Adventure" },
-  { key: "history", label: "History" },
-  { key: "art", label: "Art" },
-];
+const INTEREST_KEYS = ["food", "nightlife", "culture", "nature", "shopping", "adventure", "history", "art"];
 
 export default function Generate() {
   const router = useRouter();
   const params = useLocalSearchParams<{ prefillDestination?: string }>();
+  const { t, lang } = useI18n();
+
+  const BUDGETS = [
+    { key: "backpacker", label: t("gen.budget.backpacker"), subtitle: "~€50/day" },
+    { key: "smart", label: t("gen.budget.smart"), subtitle: "~€120/day" },
+    { key: "premium", label: t("gen.budget.premium"), subtitle: "~€250/day" },
+  ];
 
   const [destination, setDestination] = useState("");
   const [departureCity, setDepartureCity] = useState("");
@@ -70,10 +63,11 @@ export default function Generate() {
         budget,
         interests,
         departure_city: departureCity.trim() || undefined,
+        language: lang,
       });
       router.push({ pathname: "/itinerary/[id]", params: { id: result.itinerary_id } });
     } catch (e: any) {
-      setError(e?.message || "Turbulence detected. Retry.");
+      setError(e?.message || t("gen.error"));
     } finally {
       setLoading(false);
     }
@@ -82,8 +76,8 @@ export default function Generate() {
   return (
     <View style={styles.root} testID="generate-screen">
       <SafeAreaView edges={["top"]} style={styles.header}>
-        <Text style={styles.kicker}>WEFLY · AI FLIGHT PLANNER</Text>
-        <Text style={styles.title}>Design your{"\n"}next trip.</Text>
+        <Text style={styles.kicker}>{t("gen.kicker")}</Text>
+        <Text style={styles.title}>{t("gen.title")}</Text>
       </SafeAreaView>
 
       <KeyboardAvoidingView
@@ -98,14 +92,14 @@ export default function Generate() {
         >
           {/* Destination */}
           <View style={styles.field}>
-            <Text style={styles.label}>Destination</Text>
+            <Text style={styles.label}>{t("gen.field.dest")}</Text>
             <View style={styles.inputWrap}>
               <Ionicons name="location-outline" size={18} color={colors.onSurfaceTertiary} />
               <TextInput
                 testID="input-destination"
                 value={destination}
                 onChangeText={setDestination}
-                placeholder="e.g. Lisbon, Tokyo, Barcelona"
+                placeholder={t("gen.ph.dest")}
                 placeholderTextColor={colors.onSurfaceTertiary}
                 style={styles.input}
                 autoCapitalize="words"
@@ -115,14 +109,14 @@ export default function Generate() {
 
           {/* Departure */}
           <View style={styles.field}>
-            <Text style={styles.label}>Departure city (optional)</Text>
+            <Text style={styles.label}>{t("gen.field.dep")}</Text>
             <View style={styles.inputWrap}>
               <Ionicons name="airplane-outline" size={18} color={colors.onSurfaceTertiary} />
               <TextInput
                 testID="input-departure"
                 value={departureCity}
                 onChangeText={setDepartureCity}
-                placeholder="e.g. Milan"
+                placeholder={t("gen.ph.dep")}
                 placeholderTextColor={colors.onSurfaceTertiary}
                 style={styles.input}
                 autoCapitalize="words"
@@ -132,7 +126,7 @@ export default function Generate() {
 
           {/* Duration */}
           <View style={styles.field}>
-            <Text style={styles.label}>Duration (days)</Text>
+            <Text style={styles.label}>{t("gen.field.dur")}</Text>
             <View style={styles.inputWrap}>
               <Ionicons name="calendar-outline" size={18} color={colors.onSurfaceTertiary} />
               <TextInput
@@ -150,7 +144,7 @@ export default function Generate() {
 
           {/* Budget */}
           <View style={styles.field}>
-            <Text style={styles.label}>Cabin class (budget)</Text>
+            <Text style={styles.label}>{t("gen.field.budget")}</Text>
             <View style={styles.segmentRow}>
               {BUDGETS.map((b) => {
                 const active = b.key === budget;
@@ -175,19 +169,19 @@ export default function Generate() {
 
           {/* Interests */}
           <View style={styles.field}>
-            <Text style={styles.label}>Interests</Text>
+            <Text style={styles.label}>{t("gen.field.interests")}</Text>
             <View style={styles.chipsWrap}>
-              {INTERESTS.map((i) => {
-                const active = interests.includes(i.key);
+              {INTEREST_KEYS.map((k) => {
+                const active = interests.includes(k);
                 return (
                   <Pressable
-                    key={i.key}
-                    onPress={() => toggleInterest(i.key)}
+                    key={k}
+                    onPress={() => toggleInterest(k)}
                     style={[styles.chip, active && styles.chipActive]}
-                    testID={`interest-${i.key}`}
+                    testID={`interest-${k}`}
                   >
                     <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                      {i.label}
+                      {t(`gen.interest.${k}`)}
                     </Text>
                   </Pressable>
                 );
@@ -220,12 +214,12 @@ export default function Generate() {
             {loading ? (
               <>
                 <ActivityIndicator color="#fff" />
-                <Text style={styles.ctaText}>Calculating route…</Text>
+                <Text style={styles.ctaText}>{t("gen.loading")}</Text>
               </>
             ) : (
               <>
                 <Ionicons name="sparkles" size={18} color="#fff" />
-                <Text style={styles.ctaText}>Generate Flight Plan</Text>
+                <Text style={styles.ctaText}>{t("gen.cta")}</Text>
               </>
             )}
           </Pressable>

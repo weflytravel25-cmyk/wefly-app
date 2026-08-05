@@ -1,0 +1,469 @@
+import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import * as Localization from "expo-localization";
+import { storage } from "@/src/utils/storage";
+
+export type Lang = "en" | "it" | "es" | "fr" | "de";
+
+export const LANGS: { code: Lang; label: string; flag: string }[] = [
+  { code: "en", label: "English", flag: "🇬🇧" },
+  { code: "it", label: "Italiano", flag: "🇮🇹" },
+  { code: "es", label: "Español", flag: "🇪🇸" },
+  { code: "fr", label: "Français", flag: "🇫🇷" },
+  { code: "de", label: "Deutsch", flag: "🇩🇪" },
+];
+
+type Dict = Record<string, string>;
+
+const en: Dict = {
+  // Login
+  "login.brand": "WEFLY",
+  "login.tagline": "travel smart",
+  "login.title": "Ready for\ntakeoff?",
+  "login.subtitle": "AI-crafted itineraries. Student prices. Zero fluff.",
+  "login.google": "Continue with Google",
+  "login.footer": "WF · GATE 24 · 07:35",
+
+  // Tabs
+  "tab.explore": "Explore",
+  "tab.generate": "Generate",
+  "tab.saved": "Saved",
+  "tab.profile": "Profile",
+
+  // Explore
+  "explore.welcome": "WELCOME ABOARD",
+  "explore.greet": "Hi {name} ✈",
+  "explore.gate": "GATE",
+  "explore.hero.kicker": "AI TRIP DESIGNER",
+  "explore.hero.title": "Your next\nflight plan.",
+  "explore.hero.cta": "Powered by Gemini AI",
+  "explore.trending.title": "Trending routes",
+  "explore.trending.subtitle": "Where students are flying now",
+  "explore.deals.title": "Partner deals",
+  "explore.deals.subtitle": "Handpicked for Gen Z travelers",
+
+  // Generate
+  "gen.kicker": "WEFLY · AI FLIGHT PLANNER",
+  "gen.title": "Design your\nnext trip.",
+  "gen.field.dest": "Destination",
+  "gen.ph.dest": "e.g. Lisbon, Tokyo, Barcelona",
+  "gen.field.dep": "Departure city (optional)",
+  "gen.ph.dep": "e.g. Milan",
+  "gen.field.dur": "Duration (days)",
+  "gen.field.budget": "Cabin class (budget)",
+  "gen.budget.backpacker": "Backpacker",
+  "gen.budget.smart": "Smart",
+  "gen.budget.premium": "Premium",
+  "gen.field.interests": "Interests",
+  "gen.interest.food": "Food",
+  "gen.interest.nightlife": "Nightlife",
+  "gen.interest.culture": "Culture",
+  "gen.interest.nature": "Nature",
+  "gen.interest.shopping": "Shopping",
+  "gen.interest.adventure": "Adventure",
+  "gen.interest.history": "History",
+  "gen.interest.art": "Art",
+  "gen.cta": "Generate Flight Plan",
+  "gen.loading": "Calculating route…",
+  "gen.error": "Turbulence detected. Retry.",
+
+  // Itinerary detail
+  "itin.header": "Flight plan",
+  "itin.summary": "YOUR TRIP",
+  "itin.day": "DAY",
+  "itin.essentials": "TRIP ESSENTIALS",
+  "itin.essentials.sub": "Book everything in one tap",
+  "itin.book": "Book",
+  "itin.footer": "AI-generated with Gemini · Prices are estimates",
+
+  // Saved
+  "saved.kicker": "MY FLIGHT LOG",
+  "saved.title": "Saved trips",
+  "saved.empty.title": "No flights scheduled",
+  "saved.empty.text": "Generate your first AI itinerary and save it here to always keep it handy.",
+  "saved.empty.cta": "Generate a trip",
+
+  // Profile
+  "profile.kicker": "PASSENGER PROFILE",
+  "profile.log": "FLIGHT LOG",
+  "profile.stat.trips": "Saved trips",
+  "profile.stat.dest": "Destinations",
+  "profile.stat.plans": "AI plans",
+  "profile.pref": "Preferences",
+  "profile.lang": "Language",
+  "profile.currency": "Currency",
+  "profile.privacy": "Privacy",
+  "profile.privacy.value": "Managed",
+  "profile.logout": "Log out",
+  "profile.langpicker.title": "Choose your language",
+};
+
+const it: Dict = {
+  "login.brand": "WEFLY",
+  "login.tagline": "viaggia smart",
+  "login.title": "Pronto al\ndecollo?",
+  "login.subtitle": "Itinerari con AI. Prezzi da studente. Zero fronzoli.",
+  "login.google": "Continua con Google",
+  "login.footer": "WF · GATE 24 · 07:35",
+
+  "tab.explore": "Esplora",
+  "tab.generate": "Crea",
+  "tab.saved": "Salvati",
+  "tab.profile": "Profilo",
+
+  "explore.welcome": "BENVENUTO A BORDO",
+  "explore.greet": "Ciao {name} ✈",
+  "explore.gate": "GATE",
+  "explore.hero.kicker": "AI TRIP DESIGNER",
+  "explore.hero.title": "Il tuo\nprossimo volo.",
+  "explore.hero.cta": "Powered by Gemini AI",
+  "explore.trending.title": "Rotte del momento",
+  "explore.trending.subtitle": "Dove viaggiano gli studenti ora",
+  "explore.deals.title": "Offerte partner",
+  "explore.deals.subtitle": "Selezionate per i Gen Z",
+
+  "gen.kicker": "WEFLY · AI FLIGHT PLANNER",
+  "gen.title": "Crea il tuo\nprossimo viaggio.",
+  "gen.field.dest": "Destinazione",
+  "gen.ph.dest": "es. Lisbona, Tokyo, Barcellona",
+  "gen.field.dep": "Città di partenza (opzionale)",
+  "gen.ph.dep": "es. Milano",
+  "gen.field.dur": "Durata (giorni)",
+  "gen.field.budget": "Classe (budget)",
+  "gen.budget.backpacker": "Backpacker",
+  "gen.budget.smart": "Smart",
+  "gen.budget.premium": "Premium",
+  "gen.field.interests": "Interessi",
+  "gen.interest.food": "Cibo",
+  "gen.interest.nightlife": "Vita notturna",
+  "gen.interest.culture": "Cultura",
+  "gen.interest.nature": "Natura",
+  "gen.interest.shopping": "Shopping",
+  "gen.interest.adventure": "Avventura",
+  "gen.interest.history": "Storia",
+  "gen.interest.art": "Arte",
+  "gen.cta": "Genera Piano di Volo",
+  "gen.loading": "Calcolo la rotta…",
+  "gen.error": "Turbolenza rilevata. Riprova.",
+
+  "itin.header": "Piano di volo",
+  "itin.summary": "IL TUO VIAGGIO",
+  "itin.day": "GIORNO",
+  "itin.essentials": "ESSENZIALI DEL VIAGGIO",
+  "itin.essentials.sub": "Prenota tutto con un tap",
+  "itin.book": "Prenota",
+  "itin.footer": "Generato con Gemini · Prezzi indicativi",
+
+  "saved.kicker": "IL MIO REGISTRO DI VOLO",
+  "saved.title": "Viaggi salvati",
+  "saved.empty.title": "Nessun volo in programma",
+  "saved.empty.text": "Genera il tuo primo itinerario AI e salvalo qui per averlo sempre a portata di mano.",
+  "saved.empty.cta": "Crea un viaggio",
+
+  "profile.kicker": "PROFILO PASSEGGERO",
+  "profile.log": "REGISTRO DI VOLO",
+  "profile.stat.trips": "Viaggi salvati",
+  "profile.stat.dest": "Destinazioni",
+  "profile.stat.plans": "Piani AI",
+  "profile.pref": "Preferenze",
+  "profile.lang": "Lingua",
+  "profile.currency": "Valuta",
+  "profile.privacy": "Privacy",
+  "profile.privacy.value": "Gestita",
+  "profile.logout": "Esci",
+  "profile.langpicker.title": "Scegli la lingua",
+};
+
+const es: Dict = {
+  "login.brand": "WEFLY",
+  "login.tagline": "viaja smart",
+  "login.title": "¿Listo para\ndespegar?",
+  "login.subtitle": "Itinerarios con IA. Precios de estudiante. Cero relleno.",
+  "login.google": "Continuar con Google",
+  "login.footer": "WF · GATE 24 · 07:35",
+
+  "tab.explore": "Explorar",
+  "tab.generate": "Crear",
+  "tab.saved": "Guardados",
+  "tab.profile": "Perfil",
+
+  "explore.welcome": "BIENVENIDO A BORDO",
+  "explore.greet": "Hola {name} ✈",
+  "explore.gate": "GATE",
+  "explore.hero.kicker": "AI TRIP DESIGNER",
+  "explore.hero.title": "Tu próximo\nplan de vuelo.",
+  "explore.hero.cta": "Powered by Gemini AI",
+  "explore.trending.title": "Rutas del momento",
+  "explore.trending.subtitle": "Adónde vuelan los estudiantes",
+  "explore.deals.title": "Ofertas partner",
+  "explore.deals.subtitle": "Elegidas para Gen Z",
+
+  "gen.kicker": "WEFLY · AI FLIGHT PLANNER",
+  "gen.title": "Diseña tu\npróximo viaje.",
+  "gen.field.dest": "Destino",
+  "gen.ph.dest": "ej. Lisboa, Tokio, Barcelona",
+  "gen.field.dep": "Ciudad de origen (opcional)",
+  "gen.ph.dep": "ej. Madrid",
+  "gen.field.dur": "Duración (días)",
+  "gen.field.budget": "Clase (presupuesto)",
+  "gen.budget.backpacker": "Mochilero",
+  "gen.budget.smart": "Smart",
+  "gen.budget.premium": "Premium",
+  "gen.field.interests": "Intereses",
+  "gen.interest.food": "Comida",
+  "gen.interest.nightlife": "Vida nocturna",
+  "gen.interest.culture": "Cultura",
+  "gen.interest.nature": "Naturaleza",
+  "gen.interest.shopping": "Compras",
+  "gen.interest.adventure": "Aventura",
+  "gen.interest.history": "Historia",
+  "gen.interest.art": "Arte",
+  "gen.cta": "Generar Plan de Vuelo",
+  "gen.loading": "Calculando ruta…",
+  "gen.error": "Turbulencia detectada. Reintenta.",
+
+  "itin.header": "Plan de vuelo",
+  "itin.summary": "TU VIAJE",
+  "itin.day": "DÍA",
+  "itin.essentials": "ESENCIALES DEL VIAJE",
+  "itin.essentials.sub": "Reserva todo con un toque",
+  "itin.book": "Reservar",
+  "itin.footer": "Generado con Gemini · Precios estimados",
+
+  "saved.kicker": "MI DIARIO DE VUELO",
+  "saved.title": "Viajes guardados",
+  "saved.empty.title": "Sin vuelos programados",
+  "saved.empty.text": "Genera tu primer itinerario IA y guárdalo aquí para tenerlo siempre a mano.",
+  "saved.empty.cta": "Crear un viaje",
+
+  "profile.kicker": "PERFIL DEL PASAJERO",
+  "profile.log": "DIARIO DE VUELO",
+  "profile.stat.trips": "Viajes guardados",
+  "profile.stat.dest": "Destinos",
+  "profile.stat.plans": "Planes IA",
+  "profile.pref": "Preferencias",
+  "profile.lang": "Idioma",
+  "profile.currency": "Divisa",
+  "profile.privacy": "Privacidad",
+  "profile.privacy.value": "Gestionada",
+  "profile.logout": "Cerrar sesión",
+  "profile.langpicker.title": "Elige el idioma",
+};
+
+const fr: Dict = {
+  "login.brand": "WEFLY",
+  "login.tagline": "voyage smart",
+  "login.title": "Prêt au\ndécollage ?",
+  "login.subtitle": "Itinéraires IA. Prix étudiants. Zéro superflu.",
+  "login.google": "Continuer avec Google",
+  "login.footer": "WF · GATE 24 · 07:35",
+
+  "tab.explore": "Explorer",
+  "tab.generate": "Créer",
+  "tab.saved": "Sauvés",
+  "tab.profile": "Profil",
+
+  "explore.welcome": "BIENVENUE À BORD",
+  "explore.greet": "Salut {name} ✈",
+  "explore.gate": "GATE",
+  "explore.hero.kicker": "AI TRIP DESIGNER",
+  "explore.hero.title": "Ton prochain\nplan de vol.",
+  "explore.hero.cta": "Powered by Gemini AI",
+  "explore.trending.title": "Destinations du moment",
+  "explore.trending.subtitle": "Où voyagent les étudiants",
+  "explore.deals.title": "Offres partenaires",
+  "explore.deals.subtitle": "Sélection Gen Z",
+
+  "gen.kicker": "WEFLY · AI FLIGHT PLANNER",
+  "gen.title": "Conçois ton\nprochain voyage.",
+  "gen.field.dest": "Destination",
+  "gen.ph.dest": "ex. Lisbonne, Tokyo, Barcelone",
+  "gen.field.dep": "Ville de départ (facultatif)",
+  "gen.ph.dep": "ex. Paris",
+  "gen.field.dur": "Durée (jours)",
+  "gen.field.budget": "Classe (budget)",
+  "gen.budget.backpacker": "Backpacker",
+  "gen.budget.smart": "Smart",
+  "gen.budget.premium": "Premium",
+  "gen.field.interests": "Centres d'intérêt",
+  "gen.interest.food": "Gastronomie",
+  "gen.interest.nightlife": "Vie nocturne",
+  "gen.interest.culture": "Culture",
+  "gen.interest.nature": "Nature",
+  "gen.interest.shopping": "Shopping",
+  "gen.interest.adventure": "Aventure",
+  "gen.interest.history": "Histoire",
+  "gen.interest.art": "Art",
+  "gen.cta": "Générer le plan de vol",
+  "gen.loading": "Calcul de la route…",
+  "gen.error": "Turbulence détectée. Réessaie.",
+
+  "itin.header": "Plan de vol",
+  "itin.summary": "TON VOYAGE",
+  "itin.day": "JOUR",
+  "itin.essentials": "ESSENTIELS DU VOYAGE",
+  "itin.essentials.sub": "Réserve tout en un clic",
+  "itin.book": "Réserver",
+  "itin.footer": "Généré avec Gemini · Prix estimés",
+
+  "saved.kicker": "MON JOURNAL DE VOL",
+  "saved.title": "Voyages sauvegardés",
+  "saved.empty.title": "Aucun vol prévu",
+  "saved.empty.text": "Génère ton premier itinéraire IA et sauvegarde-le ici pour le retrouver facilement.",
+  "saved.empty.cta": "Créer un voyage",
+
+  "profile.kicker": "PROFIL PASSAGER",
+  "profile.log": "JOURNAL DE VOL",
+  "profile.stat.trips": "Voyages",
+  "profile.stat.dest": "Destinations",
+  "profile.stat.plans": "Plans IA",
+  "profile.pref": "Préférences",
+  "profile.lang": "Langue",
+  "profile.currency": "Devise",
+  "profile.privacy": "Confidentialité",
+  "profile.privacy.value": "Gérée",
+  "profile.logout": "Se déconnecter",
+  "profile.langpicker.title": "Choisis ta langue",
+};
+
+const de: Dict = {
+  "login.brand": "WEFLY",
+  "login.tagline": "smart reisen",
+  "login.title": "Bereit zum\nAbheben?",
+  "login.subtitle": "KI-Reisepläne. Studentenpreise. Kein Blabla.",
+  "login.google": "Mit Google fortfahren",
+  "login.footer": "WF · GATE 24 · 07:35",
+
+  "tab.explore": "Entdecken",
+  "tab.generate": "Erstellen",
+  "tab.saved": "Gespeichert",
+  "tab.profile": "Profil",
+
+  "explore.welcome": "WILLKOMMEN AN BORD",
+  "explore.greet": "Hallo {name} ✈",
+  "explore.gate": "GATE",
+  "explore.hero.kicker": "AI TRIP DESIGNER",
+  "explore.hero.title": "Dein nächster\nFlugplan.",
+  "explore.hero.cta": "Powered by Gemini AI",
+  "explore.trending.title": "Trend-Ziele",
+  "explore.trending.subtitle": "Wo Studenten gerade hinfliegen",
+  "explore.deals.title": "Partner-Deals",
+  "explore.deals.subtitle": "Handverlesen für Gen Z",
+
+  "gen.kicker": "WEFLY · AI FLIGHT PLANNER",
+  "gen.title": "Plane deine\nnächste Reise.",
+  "gen.field.dest": "Reiseziel",
+  "gen.ph.dest": "z. B. Lissabon, Tokio, Barcelona",
+  "gen.field.dep": "Startstadt (optional)",
+  "gen.ph.dep": "z. B. Berlin",
+  "gen.field.dur": "Dauer (Tage)",
+  "gen.field.budget": "Klasse (Budget)",
+  "gen.budget.backpacker": "Backpacker",
+  "gen.budget.smart": "Smart",
+  "gen.budget.premium": "Premium",
+  "gen.field.interests": "Interessen",
+  "gen.interest.food": "Essen",
+  "gen.interest.nightlife": "Nachtleben",
+  "gen.interest.culture": "Kultur",
+  "gen.interest.nature": "Natur",
+  "gen.interest.shopping": "Shopping",
+  "gen.interest.adventure": "Abenteuer",
+  "gen.interest.history": "Geschichte",
+  "gen.interest.art": "Kunst",
+  "gen.cta": "Flugplan generieren",
+  "gen.loading": "Berechne Route…",
+  "gen.error": "Turbulenzen erkannt. Erneut versuchen.",
+
+  "itin.header": "Flugplan",
+  "itin.summary": "DEINE REISE",
+  "itin.day": "TAG",
+  "itin.essentials": "REISE-ESSENTIALS",
+  "itin.essentials.sub": "Alles mit einem Tipp buchen",
+  "itin.book": "Buchen",
+  "itin.footer": "Mit Gemini generiert · Preise geschätzt",
+
+  "saved.kicker": "MEIN FLUGBUCH",
+  "saved.title": "Gespeicherte Reisen",
+  "saved.empty.title": "Keine Flüge geplant",
+  "saved.empty.text": "Generiere deinen ersten KI-Reiseplan und speichere ihn hier.",
+  "saved.empty.cta": "Reise erstellen",
+
+  "profile.kicker": "PASSAGIERPROFIL",
+  "profile.log": "FLUGBUCH",
+  "profile.stat.trips": "Gespeichert",
+  "profile.stat.dest": "Ziele",
+  "profile.stat.plans": "KI-Pläne",
+  "profile.pref": "Einstellungen",
+  "profile.lang": "Sprache",
+  "profile.currency": "Währung",
+  "profile.privacy": "Datenschutz",
+  "profile.privacy.value": "Verwaltet",
+  "profile.logout": "Abmelden",
+  "profile.langpicker.title": "Sprache wählen",
+};
+
+const DICTS: Record<Lang, Dict> = { en, it, es, fr, de };
+
+const LANG_KEY = "wefly_lang";
+
+type I18nCtx = {
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  t: (key: string, vars?: Record<string, string | number>) => string;
+};
+
+const I18nContext = createContext<I18nCtx | undefined>(undefined);
+
+function detectDefaultLang(): Lang {
+  try {
+    const locales = Localization.getLocales();
+    const code = (locales?.[0]?.languageCode || "en").toLowerCase();
+    if (["en", "it", "es", "fr", "de"].includes(code)) return code as Lang;
+  } catch {}
+  return "en";
+}
+
+export function I18nProvider({ children }: { children: React.ReactNode }) {
+  const [lang, setLangState] = useState<Lang>("en");
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const stored = await storage.getItem<string>(LANG_KEY, "");
+      if (stored && ["en", "it", "es", "fr", "de"].includes(stored)) {
+        setLangState(stored as Lang);
+      } else {
+        setLangState(detectDefaultLang());
+      }
+      setReady(true);
+    })();
+  }, []);
+
+  const setLang = useCallback((l: Lang) => {
+    setLangState(l);
+    storage.setItem(LANG_KEY, l);
+  }, []);
+
+  const t = useCallback(
+    (key: string, vars?: Record<string, string | number>) => {
+      const dict = DICTS[lang] || DICTS.en;
+      let str = dict[key] || DICTS.en[key] || key;
+      if (vars) {
+        Object.keys(vars).forEach((k) => {
+          str = str.replace(new RegExp(`\\{${k}\\}`, "g"), String(vars[k]));
+        });
+      }
+      return str;
+    },
+    [lang]
+  );
+
+  if (!ready) return null;
+
+  return <I18nContext.Provider value={{ lang, setLang, t }}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nCtx {
+  const ctx = useContext(I18nContext);
+  if (!ctx) throw new Error("useI18n must be inside I18nProvider");
+  return ctx;
+}

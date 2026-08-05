@@ -6,10 +6,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { useI18n } from "@/src/i18n";
 import { colors, spacing, radius, fonts } from "@/src/theme/tokens";
 
 export default function Login() {
   const { user, loginWithGoogle, loading } = useAuth();
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const router = useRouter();
 
@@ -46,14 +48,14 @@ export default function Login() {
           <View style={styles.wing}>
             <Ionicons name="airplane" size={22} color={colors.brandSecondary} />
           </View>
-          <Text style={styles.brand}>WEFLY</Text>
-          <Text style={styles.brandSub}>· travel smart</Text>
+          <Text style={styles.brand}>{t("login.brand")}</Text>
+          <Text style={styles.brandSub}>· {t("login.tagline")}</Text>
         </View>
 
         <View style={styles.hero}>
-          <Text style={styles.title}>Ready for{"\n"}takeoff?</Text>
+          <Text style={styles.title}>{t("login.title")}</Text>
           <Text style={styles.subtitle}>
-            AI-crafted itineraries. Student prices. Zero fluff.
+            {t("login.subtitle")}
           </Text>
         </View>
 
@@ -74,13 +76,13 @@ export default function Login() {
                 <View style={styles.gLogo}>
                   <Text style={styles.gText}>G</Text>
                 </View>
-                <Text style={styles.googleText}>Continue with Google</Text>
+                <Text style={styles.googleText}>{t("login.google")}</Text>
               </>
             )}
           </Pressable>
 
           <View style={styles.metaRow}>
-            <Text style={styles.metaMono}>WF · GATE 24 · 07:35</Text>
+            <Text style={styles.metaMono}>{t("login.footer")}</Text>
           </View>
         </View>
       </SafeAreaView>

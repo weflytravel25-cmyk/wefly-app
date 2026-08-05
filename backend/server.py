@@ -54,6 +54,7 @@ class GenerateItineraryIn(BaseModel):
     budget: str  # "backpacker" | "smart" | "premium"
     interests: List[str] = []
     departure_city: Optional[str] = None
+    language: str = "en"  # "en" | "it" | "es" | "fr" | "de"
 
 
 class Activity(BaseModel):
@@ -63,12 +64,23 @@ class Activity(BaseModel):
     category: str
     estimated_cost_eur: float
     location: Optional[str] = None
+    partner: Optional[str] = None
+    affiliate_url: Optional[str] = None
 
 
 class ItineraryDay(BaseModel):
     day: int
     title: str
     activities: List[Activity]
+
+
+class EssentialPick(BaseModel):
+    kind: str  # "stay" | "transport" | "tour" | "connectivity" | "finance"
+    name: str
+    subtitle: str
+    partner: str
+    affiliate_url: str
+    icon: str
 
 
 class Itinerary(BaseModel):
@@ -81,6 +93,7 @@ class Itinerary(BaseModel):
     budget: str
     interests: List[str]
     days: List[ItineraryDay]
+    essentials: List[EssentialPick] = []
     total_estimated_cost_eur: float
     summary: str
     created_at: datetime
@@ -255,8 +268,23 @@ PARTNER_DEALS = [
         "subtitle": "For Gen Z members",
         "cta": "Book stay",
         "url": "https://www.booking.com/",
-        "logo": "https://cf.bstatic.com/static/img/b25logo/booking_logo_retina/22615963add19ac6b17f6c8d0fdfaf1c8000f6d3.png",
         "color": "#003580",
+    },
+    {
+        "partner": "Expedia",
+        "title": "Package deals",
+        "subtitle": "Flight + hotel bundles",
+        "cta": "Explore",
+        "url": "https://www.expedia.com/",
+        "color": "#FDB714",
+    },
+    {
+        "partner": "Skyscanner",
+        "title": "Cheapest flights",
+        "subtitle": "Compare 1,200+ airlines",
+        "cta": "Find flight",
+        "url": "https://www.skyscanner.com/",
+        "color": "#0770E3",
     },
     {
         "partner": "GetYourGuide",
@@ -264,17 +292,63 @@ PARTNER_DEALS = [
         "subtitle": "Free cancellation 24h",
         "cta": "Explore tours",
         "url": "https://www.getyourguide.com/",
-        "logo": "https://cdn.getyourguide.com/tf/assets/static/gyg-logo.svg",
         "color": "#FF5533",
     },
     {
-        "partner": "Omio",
-        "title": "Trains from €9",
-        "subtitle": "Cross-Europe rail deals",
+        "partner": "FlixBus",
+        "title": "Bus from €4.99",
+        "subtitle": "Green travel across EU",
         "cta": "Find route",
-        "url": "https://www.omio.com/",
-        "logo": "https://images.omio.com/assets/omio-logo.png",
-        "color": "#EC1E7A",
+        "url": "https://www.flixbus.com/",
+        "color": "#73D700",
+    },
+    {
+        "partner": "GoOpti",
+        "title": "Airport transfers",
+        "subtitle": "Door-to-door shared rides",
+        "cta": "Book transfer",
+        "url": "https://www.goopti.com/",
+        "color": "#00A9E0",
+    },
+    {
+        "partner": "Tripadvisor",
+        "title": "Top-rated restaurants",
+        "subtitle": "Trusted by millions",
+        "cta": "See reviews",
+        "url": "https://www.tripadvisor.com/",
+        "color": "#00AF87",
+    },
+    {
+        "partner": "Amazon",
+        "title": "Travel gear kit",
+        "subtitle": "Adapters, packing cubes",
+        "cta": "Shop gear",
+        "url": "https://www.amazon.com/",
+        "color": "#FF9900",
+    },
+    {
+        "partner": "Revolut",
+        "title": "No FX fees abroad",
+        "subtitle": "Multi-currency wallet",
+        "cta": "Sign up",
+        "url": "https://www.revolut.com/",
+        "color": "#0075EB",
+    },
+    {
+        "partner": "Saily",
+        "title": "eSIM data plans",
+        "subtitle": "Stay connected globally",
+        "cta": "Get eSIM",
+        "url": "https://saily.com/",
+        "color": "#4C3FC0",
+    },
+    {
+        "partner": "NordVPN",
+        "title": "Secure your Wi-Fi",
+        "subtitle": "Airport & café safe",
+        "cta": "Protect",
+        "url": "https://nordvpn.com/",
+        "color": "#4687FF",
     },
 ]
 
@@ -309,31 +383,58 @@ def infer_iata(city_name: str) -> str:
 async def generate_with_gemini(payload: GenerateItineraryIn) -> Dict[str, Any]:
     """Call Gemini 3 Flash to produce a structured JSON itinerary."""
     interests_str = ", ".join(payload.interests) if payload.interests else "generalist"
+
+    lang_names = {
+        "en": "English",
+        "it": "Italian (Italiano)",
+        "es": "Spanish (Español)",
+        "fr": "French (Français)",
+        "de": "German (Deutsch)",
+    }
+    target_lang = lang_names.get(payload.language, "English")
+
     system = (
         "You are WeFly, a young, savvy European travel planner for Gen Z & Millennials. "
         "You craft realistic, day-by-day itineraries with authentic local experiences, "
         "low-cost tips, and precise cost estimates in EUR. "
-        "You ALWAYS respond in strict JSON (no markdown, no code fences), matching the schema."
+        "You MUST include for every trip: (a) a recommended accommodation covering the whole stay, "
+        "(b) the main transport option to reach the destination, and (c) at least one guided tour/activity "
+        "per day when relevant. "
+        f"ALL user-facing text (titles, descriptions, day themes, summary) MUST be written in {target_lang}. "
+        "Keep the JSON schema keys in English. Respond in strict JSON only (no markdown, no code fences)."
     )
 
     schema = {
-        "summary": "string - 1-2 sentence trip summary",
+        "summary": f"string (in {target_lang}) - 1-2 sentence trip summary",
         "days": [
             {
                 "day": 1,
-                "title": "string - day theme",
+                "title": f"string (in {target_lang}) - day theme",
                 "activities": [
                     {
                         "time": "e.g. 09:00",
-                        "title": "activity title",
-                        "description": "1-2 sentences, engaging",
-                        "category": "one of: food, culture, nightlife, nature, transport, stay, shopping, activity",
+                        "title": f"activity title (in {target_lang})",
+                        "description": f"1-2 sentences (in {target_lang})",
+                        "category": "one of: food, culture, nightlife, nature, transport, stay, shopping, activity, tour, transfer",
                         "estimated_cost_eur": 0.0,
-                        "location": "neighborhood or landmark"
+                        "location": "neighborhood or landmark",
+                        "partner": "OPTIONAL - one of: Booking.com, Expedia, Skyscanner, GetYourGuide, FlixBus, GoOpti, Tripadvisor, Amazon, Revolut, Saily, NordVPN"
                     }
                 ]
             }
         ],
+        "recommended_stay": {
+            "name": f"hotel/hostel name (in {target_lang})",
+            "subtitle": f"1 line description (in {target_lang})"
+        },
+        "recommended_transport": {
+            "name": f"e.g. Direct flight, TGV train, FlixBus overnight (in {target_lang})",
+            "subtitle": f"1 line, e.g. From Milan (in {target_lang})"
+        },
+        "recommended_tour": {
+            "name": f"guided tour name (in {target_lang})",
+            "subtitle": f"1 line (in {target_lang})"
+        },
         "total_estimated_cost_eur": 0.0
     }
 
@@ -341,9 +442,16 @@ async def generate_with_gemini(payload: GenerateItineraryIn) -> Dict[str, Any]:
         f"Generate a {payload.duration_days}-day itinerary for {payload.destination}. "
         f"Budget tier: {payload.budget} (backpacker=~50€/day, smart=~120€/day, premium=~250€/day). "
         f"User interests: {interests_str}. "
-        f"Include 4-6 activities per day mixing food, culture, and interest-specific spots. "
-        f"Use realistic times and prices. Suggest low-cost transit tips. "
-        f"Respond ONLY in JSON matching this schema (no extra text):\n{json.dumps(schema)}"
+        f"Departure city: {payload.departure_city or 'Milan (default)'}. "
+        f"Include 4-6 activities per day mixing food (suggest specific restaurants), culture, and interest-specific spots. "
+        f"On day 1 include a 'transport' activity (arrival) and a 'stay' activity (check-in). "
+        f"Use realistic times and prices. "
+        f"IMPORTANT: For each activity, when relevant, set the 'partner' field to the appropriate platform: "
+        f"stay→Booking.com or Expedia; food→Tripadvisor; tour/activity→GetYourGuide; "
+        f"transport (bus)→FlixBus; transport (flight)→Skyscanner; transfer→GoOpti; shopping→Amazon. "
+        f"Also fill 'recommended_stay', 'recommended_transport', 'recommended_tour' at the top level. "
+        f"ALL descriptive text MUST be in {target_lang}. Respond ONLY in JSON matching this schema (no extra text):\n"
+        f"{json.dumps(schema)}"
     )
 
     chat = LlmChat(
@@ -360,7 +468,6 @@ async def generate_with_gemini(payload: GenerateItineraryIn) -> Dict[str, Any]:
         elif isinstance(ev, StreamDone):
             break
 
-    # Strip potential code fences
     cleaned = response_text.strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(json)?", "", cleaned).strip()
@@ -370,13 +477,136 @@ async def generate_with_gemini(payload: GenerateItineraryIn) -> Dict[str, Any]:
     try:
         data = json.loads(cleaned)
     except json.JSONDecodeError:
-        # Try to extract JSON block
         match = re.search(r"\{[\s\S]*\}", cleaned)
         if not match:
             raise HTTPException(status_code=502, detail="AI returned invalid JSON")
         data = json.loads(match.group(0))
 
     return data
+
+
+# ------------------------------------------------------------------
+# Affiliate link enrichment
+# ------------------------------------------------------------------
+def _q(v: str) -> str:
+    return v.replace(" ", "+")
+
+
+def build_affiliate_url(partner: Optional[str], category: str, destination: str, title: str = "") -> tuple[str, str]:
+    """
+    Returns (partner_name, affiliate_url). If partner is provided use it, else infer from category.
+    URLs point to real search pages on each platform pre-filled with destination — mocks the affiliate flow
+    (real affiliate IDs would be appended in production).
+    """
+    dest = _q(destination)
+    p = (partner or "").lower()
+    cat = category.lower()
+
+    # Map partner → URL builder
+    if "booking" in p or (not partner and cat in ("stay", "hotel", "accommodation")):
+        return "Booking.com", f"https://www.booking.com/searchresults.html?ss={dest}"
+    if "expedia" in p:
+        return "Expedia", f"https://www.expedia.com/Hotel-Search?destination={dest}"
+    if "skyscanner" in p or (not partner and cat == "flight"):
+        return "Skyscanner", f"https://www.skyscanner.com/transport/flights-to/{dest}/"
+    if "getyourguide" in p or (not partner and cat in ("tour", "activity", "guide")):
+        return "GetYourGuide", f"https://www.getyourguide.com/s/?q={dest}"
+    if "flixbus" in p or (not partner and cat == "transport"):
+        return "FlixBus", f"https://www.flixbus.com/bus/{dest.lower()}"
+    if "goopti" in p or (not partner and cat == "transfer"):
+        return "GoOpti", f"https://www.goopti.com/en/search/?to={dest}"
+    if "tripadvisor" in p or (not partner and cat in ("food", "restaurant")):
+        return "Tripadvisor", f"https://www.tripadvisor.com/Search?q={_q(title)}+{dest}" if title else f"https://www.tripadvisor.com/Search?q={dest}+restaurants"
+    if "amazon" in p or (not partner and cat == "shopping"):
+        return "Amazon", "https://www.amazon.com/s?k=travel+essentials"
+    if "revolut" in p:
+        return "Revolut", "https://www.revolut.com/"
+    if "saily" in p:
+        return "Saily", "https://saily.com/"
+    if "nordvpn" in p:
+        return "NordVPN", "https://nordvpn.com/"
+    return "", ""
+
+
+def enrich_with_affiliates(ai_data: Dict[str, Any], destination: str) -> tuple[List[dict], List[EssentialPick]]:
+    """Attach affiliate_url + partner to each activity, and build the Essentials block."""
+    days = ai_data.get("days", []) or []
+    for day in days:
+        for act in day.get("activities", []) or []:
+            partner_name, aff_url = build_affiliate_url(
+                act.get("partner"),
+                act.get("category", ""),
+                destination,
+                act.get("title", ""),
+            )
+            if aff_url:
+                act["partner"] = partner_name
+                act["affiliate_url"] = aff_url
+            else:
+                act["partner"] = None
+                act["affiliate_url"] = None
+
+    essentials: List[EssentialPick] = []
+
+    stay = ai_data.get("recommended_stay") or {}
+    if stay.get("name"):
+        essentials.append(EssentialPick(
+            kind="stay",
+            name=stay.get("name", ""),
+            subtitle=stay.get("subtitle", ""),
+            partner="Booking.com",
+            affiliate_url=f"https://www.booking.com/searchresults.html?ss={_q(destination)}",
+            icon="bed-outline",
+        ))
+
+    transport = ai_data.get("recommended_transport") or {}
+    if transport.get("name"):
+        tname = transport.get("name", "").lower()
+        if "bus" in tname or "flix" in tname:
+            partner, url = "FlixBus", f"https://www.flixbus.com/bus/{_q(destination).lower()}"
+        elif "train" in tname or "rail" in tname or "tgv" in tname or "treno" in tname:
+            partner, url = "Skyscanner", f"https://www.skyscanner.com/transport/flights-to/{_q(destination)}/"
+        else:
+            partner, url = "Skyscanner", f"https://www.skyscanner.com/transport/flights-to/{_q(destination)}/"
+        essentials.append(EssentialPick(
+            kind="transport",
+            name=transport.get("name", ""),
+            subtitle=transport.get("subtitle", ""),
+            partner=partner,
+            affiliate_url=url,
+            icon="airplane-outline",
+        ))
+
+    tour = ai_data.get("recommended_tour") or {}
+    if tour.get("name"):
+        essentials.append(EssentialPick(
+            kind="tour",
+            name=tour.get("name", ""),
+            subtitle=tour.get("subtitle", ""),
+            partner="GetYourGuide",
+            affiliate_url=f"https://www.getyourguide.com/s/?q={_q(destination)}",
+            icon="ticket-outline",
+        ))
+
+    # Always add connectivity + finance essentials
+    essentials.append(EssentialPick(
+        kind="connectivity",
+        name="Local eSIM",
+        subtitle="Stay online with data plan",
+        partner="Saily",
+        affiliate_url="https://saily.com/",
+        icon="wifi-outline",
+    ))
+    essentials.append(EssentialPick(
+        kind="finance",
+        name="Travel wallet",
+        subtitle="No FX fees abroad",
+        partner="Revolut",
+        affiliate_url="https://www.revolut.com/",
+        icon="card-outline",
+    ))
+
+    return days, essentials
 
 
 @api.post("/itineraries/generate", response_model=Itinerary)
@@ -391,6 +621,7 @@ async def generate_itinerary(payload: GenerateItineraryIn, request: Request):
             user_id = session["user_id"]
 
     ai_data = await generate_with_gemini(payload)
+    enriched_days, essentials = enrich_with_affiliates(ai_data, payload.destination)
 
     itinerary_id = f"itin_{uuid.uuid4().hex[:12]}"
     origin_code = infer_iata(payload.departure_city) if payload.departure_city else "MXP"
@@ -405,7 +636,8 @@ async def generate_itinerary(payload: GenerateItineraryIn, request: Request):
         "duration_days": payload.duration_days,
         "budget": payload.budget,
         "interests": payload.interests,
-        "days": ai_data.get("days", []),
+        "days": enriched_days,
+        "essentials": [e.dict() for e in essentials],
         "total_estimated_cost_eur": float(ai_data.get("total_estimated_cost_eur", 0)),
         "summary": ai_data.get("summary", ""),
         "created_at": datetime.now(timezone.utc),

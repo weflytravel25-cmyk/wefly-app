@@ -16,6 +16,7 @@ import DestinationCard from "@/src/components/DestinationCard";
 import PartnerDealCard from "@/src/components/PartnerDealCard";
 import { api } from "@/src/api/client";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { useI18n } from "@/src/i18n";
 import { colors, spacing, fonts, radius } from "@/src/theme/tokens";
 
 export default function Explore() {
@@ -24,6 +25,7 @@ export default function Explore() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const { user } = useAuth();
+  const { t } = useI18n();
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -57,11 +59,11 @@ export default function Explore() {
       <SafeAreaView edges={["top"]} style={styles.stickyHeader}>
         <View style={styles.headerRow}>
           <View>
-            <Text style={styles.greetLabel}>WELCOME ABOARD</Text>
-            <Text style={styles.greetName}>Hi {user?.name?.split(" ")[0] || "Traveler"} ✈</Text>
+            <Text style={styles.greetLabel}>{t("explore.welcome")}</Text>
+            <Text style={styles.greetName}>{t("explore.greet", { name: user?.name?.split(" ")[0] || "Traveler" })}</Text>
           </View>
           <View style={styles.gateBadge}>
-            <Text style={styles.gateLabel}>GATE</Text>
+            <Text style={styles.gateLabel}>{t("explore.gate")}</Text>
             <Text style={styles.gateNum}>A24</Text>
           </View>
         </View>
@@ -86,11 +88,11 @@ export default function Explore() {
             style={StyleSheet.absoluteFillObject}
           />
           <View style={styles.heroContent}>
-            <Text style={styles.heroKicker}>AI TRIP DESIGNER</Text>
-            <Text style={styles.heroTitle}>Your next{"\n"}flight plan.</Text>
+            <Text style={styles.heroKicker}>{t("explore.hero.kicker")}</Text>
+            <Text style={styles.heroTitle}>{t("explore.hero.title")}</Text>
             <View style={styles.heroCta}>
               <Ionicons name="sparkles" size={14} color={colors.onBrandSecondary} />
-              <Text style={styles.heroCtaText}>Powered by Gemini AI</Text>
+              <Text style={styles.heroCtaText}>{t("explore.hero.cta")}</Text>
             </View>
           </View>
         </View>
@@ -98,8 +100,8 @@ export default function Explore() {
         {/* Trending */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Trending routes</Text>
-            <Text style={styles.sectionSub}>Where students are flying now</Text>
+            <Text style={styles.sectionTitle}>{t("explore.trending.title")}</Text>
+            <Text style={styles.sectionSub}>{t("explore.trending.subtitle")}</Text>
           </View>
 
           {loading ? (
@@ -126,8 +128,8 @@ export default function Explore() {
         {/* Partner deals */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Partner deals</Text>
-            <Text style={styles.sectionSub}>Handpicked for Gen Z travelers</Text>
+            <Text style={styles.sectionTitle}>{t("explore.deals.title")}</Text>
+            <Text style={styles.sectionSub}>{t("explore.deals.subtitle")}</Text>
           </View>
           <ScrollView
             horizontal
