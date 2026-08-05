@@ -1,59 +1,469 @@
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
+import os
+import re
+import json
+import uuid
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import List, Optional, Any, Dict
+
+import httpx
+from fastapi import FastAPI, APIRouter, HTTPException, Header, Depends, Request
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
-from pathlib import Path
 from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
+from dotenv import load_dotenv
+
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+MONGO_URL = os.environ["MONGO_URL"]
+DB_NAME = os.environ["DB_NAME"]
+EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 
-# Create the main app without a prefix
-app = FastAPI()
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+app = FastAPI(title="WeFly API")
+api = APIRouter(prefix="/api")
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("wefly")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+# ------------------------------------------------------------------
+# Models
+# ------------------------------------------------------------------
+class SessionExchangeIn(BaseModel):
+    session_id: str
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
+class UserOut(BaseModel):
+    user_id: str
+    email: str
+    name: str
+    picture: Optional[str] = None
+
+
+class GenerateItineraryIn(BaseModel):
+    destination: str
+    duration_days: int = Field(ge=1, le=14)
+    budget: str  # "backpacker" | "smart" | "premium"
+    interests: List[str] = []
+    departure_city: Optional[str] = None
+
+
+class Activity(BaseModel):
+    time: str
+    title: str
+    description: str
+    category: str
+    estimated_cost_eur: float
+    location: Optional[str] = None
+
+
+class ItineraryDay(BaseModel):
+    day: int
+    title: str
+    activities: List[Activity]
+
+
+class Itinerary(BaseModel):
+    itinerary_id: str
+    user_id: Optional[str] = None
+    destination: str
+    origin_code: str
+    destination_code: str
+    duration_days: int
+    budget: str
+    interests: List[str]
+    days: List[ItineraryDay]
+    total_estimated_cost_eur: float
+    summary: str
+    created_at: datetime
+    saved: bool = False
+
+
+class SaveItineraryIn(BaseModel):
+    itinerary_id: str
+
+
+# ------------------------------------------------------------------
+# Auth helpers
+# ------------------------------------------------------------------
+async def get_current_user(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+    token = authorization.split(" ", 1)[1].strip()
+    session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    expires_at = session["expires_at"]
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Session expired")
+    user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+
+
+# ------------------------------------------------------------------
+# Auth endpoints
+# ------------------------------------------------------------------
+@api.post("/auth/session")
+async def auth_session(payload: SessionExchangeIn):
+    session_id = payload.session_id.strip()
+    if not session_id:
+        raise HTTPException(status_code=400, detail="Missing session_id")
+
+    async with httpx.AsyncClient(timeout=15.0) as http:
+        try:
+            resp = await http.get(
+                "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+                headers={"X-Session-ID": session_id},
+            )
+        except Exception as e:
+            logger.exception("Emergent auth call failed")
+            raise HTTPException(status_code=401, detail="Auth backend unreachable") from e
+
+    if resp.status_code != 200:
+        logger.warning("Emergent auth returned %s: %s", resp.status_code, resp.text[:200])
+        raise HTTPException(status_code=401, detail="Invalid session_id")
+
+    data = resp.json()
+    email = data.get("email")
+    name = data.get("name") or (email.split("@")[0] if email else "Traveler")
+    picture = data.get("picture")
+    session_token = data.get("session_token")
+
+    if not email or not session_token:
+        raise HTTPException(status_code=401, detail="Malformed auth response")
+
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"name": name, "picture": picture, "last_login": datetime.now(timezone.utc)}},
+        )
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one(
+            {
+                "user_id": user_id,
+                "email": email,
+                "name": name,
+                "picture": picture,
+                "created_at": datetime.now(timezone.utc),
+                "last_login": datetime.now(timezone.utc),
+            }
+        )
+
+    await db.user_sessions.insert_one(
+        {
+            "session_token": session_token,
+            "user_id": user_id,
+            "created_at": datetime.now(timezone.utc),
+            "expires_at": datetime.now(timezone.utc) + timedelta(days=7),
+        }
+    )
+
+    return {
+        "session_token": session_token,
+        "user": {"user_id": user_id, "email": email, "name": name, "picture": picture},
+    }
+
+
+@api.get("/auth/me", response_model=UserOut)
+async def auth_me(user=Depends(get_current_user)):
+    return UserOut(**{k: user.get(k) for k in ["user_id", "email", "name", "picture"]})
+
+
+@api.post("/auth/logout")
+async def auth_logout(authorization: Optional[str] = Header(None)):
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        await db.user_sessions.delete_one({"session_token": token})
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------
+# Explore feed (curated trending destinations + partner deals)
+# ------------------------------------------------------------------
+TRENDING_DESTINATIONS = [
+    {
+        "slug": "paris",
+        "city": "Paris",
+        "country": "France",
+        "code": "CDG",
+        "tagline": "La Ville Lumière",
+        "image_url": "https://images.pexels.com/photos/30379456/pexels-photo-30379456.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "avg_price_eur": 320,
+        "badge": "Trending",
+    },
+    {
+        "slug": "tokyo",
+        "city": "Tokyo",
+        "country": "Japan",
+        "code": "NRT",
+        "tagline": "Neon nights & shrines",
+        "image_url": "https://images.unsplash.com/photo-1573455494060-c5595004fb6c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2NzR8MHwxfHNlYXJjaHwxfHx0b2t5byUyMGNpdHklMjBzdHJlZXR8ZW58MHx8fHwxNzg1ODM1MTQxfDA&ixlib=rb-4.1.0&q=85",
+        "avg_price_eur": 780,
+        "badge": "Hot",
+    },
+    {
+        "slug": "lisbon",
+        "city": "Lisbon",
+        "country": "Portugal",
+        "code": "LIS",
+        "tagline": "Tiles, trams & sunsets",
+        "image_url": "https://images.unsplash.com/photo-1555881400-74d7acaacd8b?auto=format&fit=crop&w=1200&q=80",
+        "avg_price_eur": 210,
+        "badge": "Low-cost",
+    },
+    {
+        "slug": "barcelona",
+        "city": "Barcelona",
+        "country": "Spain",
+        "code": "BCN",
+        "tagline": "Gaudí & beach vibes",
+        "image_url": "https://images.unsplash.com/photo-1583422409516-2895a77efded?auto=format&fit=crop&w=1200&q=80",
+        "avg_price_eur": 240,
+        "badge": "Student pick",
+    },
+    {
+        "slug": "reykjavik",
+        "city": "Reykjavík",
+        "country": "Iceland",
+        "code": "KEF",
+        "tagline": "Aurora & geothermal",
+        "image_url": "https://images.unsplash.com/photo-1504829857797-ddff29c27927?auto=format&fit=crop&w=1200&q=80",
+        "avg_price_eur": 690,
+        "badge": "Adventure",
+    },
+]
+
+PARTNER_DEALS = [
+    {
+        "partner": "Booking.com",
+        "title": "-15% on hostels & hotels",
+        "subtitle": "For Gen Z members",
+        "cta": "Book stay",
+        "url": "https://www.booking.com/",
+        "logo": "https://cf.bstatic.com/static/img/b25logo/booking_logo_retina/22615963add19ac6b17f6c8d0fdfaf1c8000f6d3.png",
+        "color": "#003580",
+    },
+    {
+        "partner": "GetYourGuide",
+        "title": "Skip-the-line tours",
+        "subtitle": "Free cancellation 24h",
+        "cta": "Explore tours",
+        "url": "https://www.getyourguide.com/",
+        "logo": "https://cdn.getyourguide.com/tf/assets/static/gyg-logo.svg",
+        "color": "#FF5533",
+    },
+    {
+        "partner": "Omio",
+        "title": "Trains from €9",
+        "subtitle": "Cross-Europe rail deals",
+        "cta": "Find route",
+        "url": "https://www.omio.com/",
+        "logo": "https://images.omio.com/assets/omio-logo.png",
+        "color": "#EC1E7A",
+    },
+]
+
+
+@api.get("/explore/trending")
+async def get_trending():
+    return {"destinations": TRENDING_DESTINATIONS}
+
+
+@api.get("/explore/deals")
+async def get_deals():
+    return {"deals": PARTNER_DEALS}
+
+
+# ------------------------------------------------------------------
+# AI Itinerary generation
+# ------------------------------------------------------------------
+IATA_CODE_MAP = {
+    "paris": "CDG", "tokyo": "NRT", "lisbon": "LIS", "barcelona": "BCN",
+    "rome": "FCO", "milan": "MXP", "london": "LHR", "amsterdam": "AMS",
+    "berlin": "BER", "madrid": "MAD", "athens": "ATH", "prague": "PRG",
+    "vienna": "VIE", "dublin": "DUB", "budapest": "BUD", "reykjavik": "KEF",
+    "new york": "JFK", "los angeles": "LAX", "bangkok": "BKK",
+}
+
+
+def infer_iata(city_name: str) -> str:
+    key = city_name.lower().strip()
+    return IATA_CODE_MAP.get(key, "".join([c for c in city_name.upper() if c.isalpha()])[:3] or "XXX")
+
+
+async def generate_with_gemini(payload: GenerateItineraryIn) -> Dict[str, Any]:
+    """Call Gemini 3 Flash to produce a structured JSON itinerary."""
+    interests_str = ", ".join(payload.interests) if payload.interests else "generalist"
+    system = (
+        "You are WeFly, a young, savvy European travel planner for Gen Z & Millennials. "
+        "You craft realistic, day-by-day itineraries with authentic local experiences, "
+        "low-cost tips, and precise cost estimates in EUR. "
+        "You ALWAYS respond in strict JSON (no markdown, no code fences), matching the schema."
+    )
+
+    schema = {
+        "summary": "string - 1-2 sentence trip summary",
+        "days": [
+            {
+                "day": 1,
+                "title": "string - day theme",
+                "activities": [
+                    {
+                        "time": "e.g. 09:00",
+                        "title": "activity title",
+                        "description": "1-2 sentences, engaging",
+                        "category": "one of: food, culture, nightlife, nature, transport, stay, shopping, activity",
+                        "estimated_cost_eur": 0.0,
+                        "location": "neighborhood or landmark"
+                    }
+                ]
+            }
+        ],
+        "total_estimated_cost_eur": 0.0
+    }
+
+    prompt = (
+        f"Generate a {payload.duration_days}-day itinerary for {payload.destination}. "
+        f"Budget tier: {payload.budget} (backpacker=~50€/day, smart=~120€/day, premium=~250€/day). "
+        f"User interests: {interests_str}. "
+        f"Include 4-6 activities per day mixing food, culture, and interest-specific spots. "
+        f"Use realistic times and prices. Suggest low-cost transit tips. "
+        f"Respond ONLY in JSON matching this schema (no extra text):\n{json.dumps(schema)}"
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"wefly-{uuid.uuid4().hex[:8]}",
+        system_message=system,
+    ).with_model("gemini", "gemini-3-flash-preview")
+
+    response_text = ""
+    from emergentintegrations.llm.chat import TextDelta, StreamDone
+    async for ev in chat.stream_message(UserMessage(text=prompt)):
+        if isinstance(ev, TextDelta):
+            response_text += ev.content
+        elif isinstance(ev, StreamDone):
+            break
+
+    # Strip potential code fences
+    cleaned = response_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(json)?", "", cleaned).strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        # Try to extract JSON block
+        match = re.search(r"\{[\s\S]*\}", cleaned)
+        if not match:
+            raise HTTPException(status_code=502, detail="AI returned invalid JSON")
+        data = json.loads(match.group(0))
+
+    return data
+
+
+@api.post("/itineraries/generate", response_model=Itinerary)
+async def generate_itinerary(payload: GenerateItineraryIn, request: Request):
+    # Optional user (works even if not logged in)
+    user_id = None
+    auth = request.headers.get("authorization")
+    if auth and auth.startswith("Bearer "):
+        token = auth.split(" ", 1)[1].strip()
+        session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+        if session:
+            user_id = session["user_id"]
+
+    ai_data = await generate_with_gemini(payload)
+
+    itinerary_id = f"itin_{uuid.uuid4().hex[:12]}"
+    origin_code = infer_iata(payload.departure_city) if payload.departure_city else "MXP"
+    dest_code = infer_iata(payload.destination)
+
+    itin_doc = {
+        "itinerary_id": itinerary_id,
+        "user_id": user_id,
+        "destination": payload.destination,
+        "origin_code": origin_code,
+        "destination_code": dest_code,
+        "duration_days": payload.duration_days,
+        "budget": payload.budget,
+        "interests": payload.interests,
+        "days": ai_data.get("days", []),
+        "total_estimated_cost_eur": float(ai_data.get("total_estimated_cost_eur", 0)),
+        "summary": ai_data.get("summary", ""),
+        "created_at": datetime.now(timezone.utc),
+        "saved": False,
+    }
+
+    await db.itineraries.insert_one({**itin_doc})
+    # Remove _id (mongo mutated)
+    itin_doc.pop("_id", None)
+    return Itinerary(**itin_doc)
+
+
+@api.get("/itineraries/{itinerary_id}", response_model=Itinerary)
+async def get_itinerary(itinerary_id: str):
+    doc = await db.itineraries.find_one({"itinerary_id": itinerary_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    return Itinerary(**doc)
+
+
+@api.get("/itineraries/mine/list")
+async def list_my_itineraries(user=Depends(get_current_user)):
+    cursor = db.itineraries.find(
+        {"user_id": user["user_id"], "saved": True}, {"_id": 0}
+    ).sort("created_at", -1)
+    items = await cursor.to_list(200)
+    return {"itineraries": items}
+
+
+@api.post("/itineraries/save")
+async def save_itinerary(payload: SaveItineraryIn, user=Depends(get_current_user)):
+    result = await db.itineraries.update_one(
+        {"itinerary_id": payload.itinerary_id},
+        {"$set": {"saved": True, "user_id": user["user_id"]}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"ok": True}
+
+
+@api.delete("/itineraries/{itinerary_id}")
+async def unsave_itinerary(itinerary_id: str, user=Depends(get_current_user)):
+    await db.itineraries.update_one(
+        {"itinerary_id": itinerary_id, "user_id": user["user_id"]},
+        {"$set": {"saved": False}},
+    )
+    return {"ok": True}
+
+
+@api.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"service": "WeFly API", "status": "ok"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
-
-# Include the router in the main app
-app.include_router(api_router)
+# ------------------------------------------------------------------
+# App wiring
+# ------------------------------------------------------------------
+app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
@@ -63,13 +473,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+
+@app.on_event("startup")
+async def on_startup():
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("user_id", unique=True)
+    await db.user_sessions.create_index("session_token", unique=True)
+    await db.user_sessions.create_index("user_id")
+    await db.user_sessions.create_index("expires_at", expireAfterSeconds=0)
+    await db.itineraries.create_index("itinerary_id", unique=True)
+    await db.itineraries.create_index("user_id")
+
 
 @app.on_event("shutdown")
-async def shutdown_db_client():
+async def on_shutdown():
     client.close()

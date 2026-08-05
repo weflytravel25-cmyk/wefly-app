@@ -1,0 +1,266 @@
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  RefreshControl,
+} from "react-native";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import DestinationCard from "@/src/components/DestinationCard";
+import PartnerDealCard from "@/src/components/PartnerDealCard";
+import { api } from "@/src/api/client";
+import { useAuth } from "@/src/contexts/AuthContext";
+import { colors, spacing, fonts, radius } from "@/src/theme/tokens";
+
+export default function Explore() {
+  const [destinations, setDestinations] = useState<any[]>([]);
+  const [deals, setDeals] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const { user } = useAuth();
+  const router = useRouter();
+
+  const load = useCallback(async () => {
+    try {
+      const [t, d] = await Promise.all([api.trending(), api.deals()]);
+      setDestinations(t.destinations);
+      setDeals(d.deals);
+    } catch (e) {
+      console.warn("Explore load failed", e);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    load();
+  };
+
+  const openGenerator = (city: string) => {
+    router.push({ pathname: "/(tabs)/generate", params: { prefillDestination: city } });
+  };
+
+  return (
+    <View style={styles.root} testID="explore-screen">
+      <SafeAreaView edges={["top"]} style={styles.stickyHeader}>
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={styles.greetLabel}>WELCOME ABOARD</Text>
+            <Text style={styles.greetName}>Hi {user?.name?.split(" ")[0] || "Traveler"} ✈</Text>
+          </View>
+          <View style={styles.gateBadge}>
+            <Text style={styles.gateLabel}>GATE</Text>
+            <Text style={styles.gateNum}>A24</Text>
+          </View>
+        </View>
+      </SafeAreaView>
+
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.brandPrimary} />}
+      >
+        {/* Hero */}
+        <View style={styles.hero}>
+          <Image
+            source={{
+              uri: "https://images.unsplash.com/photo-1593182440709-4b7b56482c55?crop=entropy&cs=srgb&fm=jpg&w=1400&q=85",
+            }}
+            style={StyleSheet.absoluteFillObject}
+            contentFit="cover"
+          />
+          <LinearGradient
+            colors={["rgba(11,17,32,0.15)", "rgba(11,17,32,0.85)"]}
+            style={StyleSheet.absoluteFillObject}
+          />
+          <View style={styles.heroContent}>
+            <Text style={styles.heroKicker}>AI TRIP DESIGNER</Text>
+            <Text style={styles.heroTitle}>Your next{"\n"}flight plan.</Text>
+            <View style={styles.heroCta}>
+              <Ionicons name="sparkles" size={14} color={colors.onBrandSecondary} />
+              <Text style={styles.heroCtaText}>Powered by Gemini AI</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Trending */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Trending routes</Text>
+            <Text style={styles.sectionSub}>Where students are flying now</Text>
+          </View>
+
+          {loading ? (
+            <ActivityIndicator color={colors.brandPrimary} style={{ marginTop: 40 }} />
+          ) : (
+            destinations.map((d) => (
+              <View key={d.slug} style={styles.cardWrap}>
+                <DestinationCard
+                  city={d.city}
+                  country={d.country}
+                  code={d.code}
+                  tagline={d.tagline}
+                  imageUrl={d.image_url}
+                  avgPrice={d.avg_price_eur}
+                  badge={d.badge}
+                  onPress={() => openGenerator(d.city)}
+                  testID={`destination-${d.slug}`}
+                />
+              </View>
+            ))
+          )}
+        </View>
+
+        {/* Partner deals */}
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Partner deals</Text>
+            <Text style={styles.sectionSub}>Handpicked for Gen Z travelers</Text>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.dealsRow}
+          >
+            {deals.map((deal) => (
+              <PartnerDealCard key={deal.partner} deal={deal} />
+            ))}
+          </ScrollView>
+        </View>
+
+        <View style={{ height: 120 }} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.surface },
+  stickyHeader: {
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  headerRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingTop: spacing.sm,
+  },
+  greetLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    letterSpacing: 2,
+    color: colors.onSurfaceTertiary,
+  },
+  greetName: {
+    fontFamily: fonts.displayBold,
+    fontSize: 22,
+    fontWeight: "800",
+    color: colors.onSurface,
+    marginTop: 2,
+  },
+  gateBadge: {
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    alignItems: "center",
+  },
+  gateLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 9,
+    letterSpacing: 1.4,
+    color: colors.onSurfaceTertiary,
+  },
+  gateNum: {
+    fontFamily: fonts.displayBold,
+    fontSize: 15,
+    fontWeight: "800",
+    color: colors.onSurface,
+    letterSpacing: 0.5,
+  },
+  scroll: { paddingBottom: spacing.xxxl },
+  hero: {
+    height: 220,
+    marginHorizontal: spacing.xl,
+    marginTop: spacing.lg,
+    marginBottom: spacing.xl,
+    borderRadius: radius.lg,
+    overflow: "hidden",
+    justifyContent: "flex-end",
+  },
+  heroContent: { padding: spacing.lg },
+  heroKicker: {
+    color: colors.brandSecondary,
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    letterSpacing: 2,
+    marginBottom: 6,
+  },
+  heroTitle: {
+    color: "#fff",
+    fontFamily: fonts.displayBold,
+    fontSize: 34,
+    fontWeight: "800",
+    letterSpacing: -1,
+    lineHeight: 36,
+  },
+  heroCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    alignSelf: "flex-start",
+    marginTop: spacing.md,
+    backgroundColor: colors.brandSecondary,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  heroCtaText: {
+    color: colors.onBrandSecondary,
+    fontFamily: fonts.bodyBold,
+    fontWeight: "700",
+    fontSize: 12,
+    letterSpacing: 0.3,
+  },
+  section: { marginTop: spacing.xl },
+  sectionHeader: { paddingHorizontal: spacing.xl, marginBottom: spacing.md },
+  sectionTitle: {
+    fontFamily: fonts.displayBold,
+    fontSize: 22,
+    fontWeight: "800",
+    color: colors.onSurface,
+    letterSpacing: -0.4,
+  },
+  sectionSub: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.onSurfaceTertiary,
+    marginTop: 2,
+  },
+  cardWrap: {
+    marginHorizontal: spacing.xl,
+    marginBottom: spacing.lg,
+  },
+  dealsRow: {
+    paddingHorizontal: spacing.xl,
+    gap: spacing.md,
+    paddingRight: spacing.xxl,
+  },
+});
