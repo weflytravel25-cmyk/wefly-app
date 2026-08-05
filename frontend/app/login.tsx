@@ -3,11 +3,12 @@ import { View, Text, StyleSheet, Pressable, ActivityIndicator } from "react-nati
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useI18n } from "@/src/i18n";
 import { colors, spacing, radius, fonts } from "@/src/theme/tokens";
+
+const LOGO = require("../assets/brand/wefly-logo.png");
 
 export default function Login() {
   const { user, loginWithGoogle, loading } = useAuth();
@@ -32,24 +33,26 @@ export default function Login() {
     <View style={styles.root}>
       <Image
         source={{
-          uri: "https://images.unsplash.com/photo-1593182440709-4b7b56482c55?crop=entropy&cs=srgb&fm=jpg&w=1200&q=85",
+          uri: "https://images.unsplash.com/photo-1533105079780-92b9be482077?auto=format&fit=crop&w=1400&q=80",
         }}
         style={StyleSheet.absoluteFillObject}
         contentFit="cover"
       />
       <LinearGradient
-        colors={["rgba(11,17,32,0.35)", "rgba(11,17,32,0.72)", "rgba(11,17,32,0.98)"]}
+        colors={["rgba(15,61,30,0.30)", "rgba(15,61,30,0.72)", "rgba(11,17,32,0.98)"]}
         locations={[0, 0.5, 1]}
         style={StyleSheet.absoluteFillObject}
       />
 
       <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
         <View style={styles.topBrand}>
-          <View style={styles.wing}>
-            <Ionicons name="airplane" size={22} color={colors.brandSecondary} />
-          </View>
-          <Text style={styles.brand}>{t("login.brand")}</Text>
-          <Text style={styles.brandSub}>· {t("login.tagline")}</Text>
+          <Image
+            source={LOGO}
+            style={styles.logo}
+            contentFit="contain"
+            transition={200}
+          />
+          <Text style={styles.brandSub}>I, You, WeFly</Text>
         </View>
 
         <View style={styles.hero}>
@@ -93,31 +96,21 @@ export default function Login() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceInverse },
   safe: { flex: 1, paddingHorizontal: spacing.xl, justifyContent: "space-between" },
-  topBrand: { flexDirection: "row", alignItems: "center", marginTop: spacing.lg },
-  wing: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(234,179,8,0.15)",
-    borderWidth: 1,
-    borderColor: "rgba(234,179,8,0.4)",
-    alignItems: "center",
-    justifyContent: "center",
-    marginRight: spacing.sm,
+  topBrand: {
+    alignItems: "flex-start",
+    marginTop: spacing.lg,
   },
-  brand: {
-    color: "#fff",
-    fontFamily: fonts.displayBold,
-    fontSize: 18,
-    fontWeight: "800",
-    letterSpacing: 4,
+  logo: {
+    width: 160,
+    height: 60,
+    marginBottom: 6,
   },
   brandSub: {
-    color: "rgba(255,255,255,0.5)",
+    color: colors.brandSecondary,
     fontFamily: fonts.mono,
-    fontSize: 11,
-    marginLeft: spacing.sm,
-    letterSpacing: 1.4,
+    fontSize: 12,
+    letterSpacing: 1.6,
+    fontWeight: "600",
   },
   hero: {},
   title: {
@@ -129,7 +122,7 @@ const styles = StyleSheet.create({
     lineHeight: 58,
   },
   subtitle: {
-    color: "rgba(255,255,255,0.72)",
+    color: "rgba(255,255,255,0.75)",
     fontFamily: fonts.body,
     fontSize: 16,
     marginTop: spacing.md,
@@ -173,7 +166,7 @@ const styles = StyleSheet.create({
   },
   metaRow: { alignItems: "center", marginTop: spacing.lg },
   metaMono: {
-    color: "rgba(255,255,255,0.4)",
+    color: "rgba(255,255,255,0.45)",
     fontFamily: fonts.mono,
     fontSize: 11,
     letterSpacing: 2,

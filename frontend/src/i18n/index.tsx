@@ -17,7 +17,7 @@ type Dict = Record<string, string>;
 const en: Dict = {
   // Login
   "login.brand": "WEFLY",
-  "login.tagline": "travel smart",
+  "login.tagline": "I, You, WeFly",
   "login.title": "Ready for\ntakeoff?",
   "login.subtitle": "AI-crafted itineraries. Student prices. Zero fluff.",
   "login.google": "Continue with Google",
@@ -154,7 +154,7 @@ const en: Dict = {
 
 const it: Dict = {
   "login.brand": "WEFLY",
-  "login.tagline": "viaggia smart",
+  "login.tagline": "I, You, WeFly",
   "login.title": "Pronto al\ndecollo?",
   "login.subtitle": "Itinerari con AI. Prezzi da studente. Zero fronzoli.",
   "login.google": "Continua con Google",
@@ -282,7 +282,7 @@ const it: Dict = {
 
 const es: Dict = {
   "login.brand": "WEFLY",
-  "login.tagline": "viaja smart",
+  "login.tagline": "I, You, WeFly",
   "login.title": "¿Listo para\ndespegar?",
   "login.subtitle": "Itinerarios con IA. Precios de estudiante. Cero relleno.",
   "login.google": "Continuar con Google",
@@ -358,7 +358,7 @@ const es: Dict = {
 
 const fr: Dict = {
   "login.brand": "WEFLY",
-  "login.tagline": "voyage smart",
+  "login.tagline": "I, You, WeFly",
   "login.title": "Prêt au\ndécollage ?",
   "login.subtitle": "Itinéraires IA. Prix étudiants. Zéro superflu.",
   "login.google": "Continuer avec Google",
@@ -434,7 +434,7 @@ const fr: Dict = {
 
 const de: Dict = {
   "login.brand": "WEFLY",
-  "login.tagline": "smart reisen",
+  "login.tagline": "I, You, WeFly",
   "login.title": "Bereit zum\nAbheben?",
   "login.subtitle": "KI-Reisepläne. Studentenpreise. Kein Blabla.",
   "login.google": "Mit Google fortfahren",
