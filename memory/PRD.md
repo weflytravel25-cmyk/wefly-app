@@ -8,13 +8,21 @@ Democratizzare la mobilità giovanile europea con un'app mobile gratuita che gen
 - Giovani lavoratori
 - Appassionati di viaggi low-cost / aviazione
 
-## Core Features (MVP)
+## Core Features (MVP + v1.1)
 1. **Login Google (Emergent OAuth)** — accesso rapido, sessione 7 giorni con Bearer token.
-2. **Explore Feed** — destinazioni trending (Paris, Tokyo, Lisbon, Barcelona, Reykjavík) + partner deals (Booking, GetYourGuide, Omio).
-3. **AI Itinerary Generator** — form: destinazione, città partenza, durata (1-14 giorni), budget (Backpacker/Smart/Premium), interessi. Genera itinerario giorno-per-giorno con Gemini 3 Flash.
-4. **Itinerary Detail** — Boarding Pass card + timeline verticale attività per giorno con orari, categorie, costi in EUR.
-5. **Saved Trips** — utente loggato salva/rimuove itinerari, li rivede in libreria.
-6. **Profile** — avatar Google, statistiche viaggi, logout.
+2. **Explore Feed** — destinazioni trending (Paris, Tokyo, Lisbon, Barcelona, Reykjavík) + **11 partner deals**: Booking.com, Expedia, Skyscanner, GetYourGuide, FlixBus, GoOpti, Tripadvisor, Amazon, Revolut, Saily, NordVPN.
+3. **AI Itinerary Generator** — form: destinazione, città partenza, durata (1-14 giorni), budget (Backpacker/Smart/Premium), interessi, **lingua**. Genera itinerario giorno-per-giorno con Gemini 3 Flash in **5 lingue** (EN/IT/ES/FR/DE).
+4. **Trip Essentials** — ogni itinerario include automaticamente **5 servizi essenziali** cliccabili con link affiliate: alloggio (Booking.com), trasporto (Skyscanner/FlixBus), tour (GetYourGuide), connettività (Saily), portafoglio (Revolut).
+5. **Affiliate Links su ogni attività** — ogni voce del programma ha partner e URL affiliate pre-compilato basato sulla categoria (food→Tripadvisor, tour→GetYourGuide, transport→Skyscanner/FlixBus, transfer→GoOpti, shopping→Amazon).
+6. **Itinerary Detail** — Boarding Pass card + Trip Essentials + timeline verticale con badge partner cliccabile su ogni attività.
+7. **Saved Trips** — utente loggato salva/rimuove itinerari.
+8. **Profile** — avatar Google, statistiche, **language switcher (5 lingue)** con modal bottom-sheet, logout.
+
+## i18n
+- Detezione automatica lingua browser/device (fallback EN)
+- Persistenza scelta utente via storage
+- 5 lingue supportate: 🇬🇧 English · 🇮🇹 Italiano · 🇪🇸 Español · 🇫🇷 Français · 🇩🇪 Deutsch
+- La lingua è passata al backend che istruisce Gemini a generare i contenuti localizzati
 
 ## Design System
 - **Palette**: Deep Graphite `#0B1120` + Cockpit Yellow `#EAB308` + Slate surfaces
