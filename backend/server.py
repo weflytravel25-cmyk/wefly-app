@@ -1730,6 +1730,270 @@ async def list_my_bookings(user=Depends(get_current_user)):
     return {"bookings": items}
 
 
+# ==================================================================
+# FLIGHT PRICE MONITOR — simulated data + AI recommendation
+# ==================================================================
+class FlightMonitorIn(BaseModel):
+    origin_city: str = Field(min_length=2, max_length=60)
+    destination_city: str = Field(min_length=2, max_length=60)
+    travel_month: str = Field(min_length=3, max_length=20)  # e.g. "June 2026"
+    language: str = "en"
+
+
+# Rough base prices for common European/global routes (EUR, round-trip economy)
+_ROUTE_BASE_PRICES: Dict[str, int] = {
+    # Europe intra
+    "milan-london": 130, "milan-paris": 110, "milan-barcelona": 95,
+    "milan-berlin": 150, "milan-lisbon": 160, "milan-amsterdam": 140,
+    "rome-paris": 130, "rome-london": 150, "rome-barcelona": 110,
+    "milan-athens": 180, "milan-madrid": 130, "milan-prague": 145,
+    "milan-vienna": 130, "milan-budapest": 165, "milan-dublin": 175,
+    "milan-reykjavik": 340, "milan-copenhagen": 195,
+    # Long haul
+    "milan-new york": 480, "milan-tokyo": 720, "milan-bangkok": 580,
+    "milan-los angeles": 620, "milan-dubai": 380, "milan-cairo": 240,
+}
+
+
+_SEASON_MULT = {
+    "january": 0.75, "february": 0.75, "march": 0.85, "april": 0.95,
+    "may": 1.05, "june": 1.25, "july": 1.45, "august": 1.5,
+    "september": 1.05, "october": 0.9, "november": 0.8, "december": 1.35,
+}
+
+
+def _slugify_route(a: str, b: str) -> str:
+    return f"{a.strip().lower()}-{b.strip().lower()}"
+
+
+def _base_price(origin: str, destination: str) -> int:
+    key = _slugify_route(origin, destination)
+    if key in _ROUTE_BASE_PRICES:
+        return _ROUTE_BASE_PRICES[key]
+    reverse = _slugify_route(destination, origin)
+    if reverse in _ROUTE_BASE_PRICES:
+        return _ROUTE_BASE_PRICES[reverse]
+    # Heuristic default (short-haul EU)
+    return 175
+
+
+def _season_multiplier(month_str: str) -> float:
+    m = month_str.lower()
+    for k, v in _SEASON_MULT.items():
+        if k in m:
+            return v
+    return 1.0
+
+
+def build_price_history(origin: str, destination: str, travel_month: str) -> Dict[str, Any]:
+    """Deterministic pseudo-random price history — same route+month yields identical data."""
+    import random
+    base = _base_price(origin, destination)
+    seasonal = _season_multiplier(travel_month)
+    center = base * seasonal
+
+    seed_str = f"{origin.lower()}|{destination.lower()}|{travel_month.lower()}"
+    seed = sum(ord(c) * (i + 1) for i, c in enumerate(seed_str))
+    rng = random.Random(seed)
+
+    days = 30
+    history: List[Dict[str, Any]] = []
+    from math import sin, pi
+    for i in range(days):
+        # Sinusoidal + noise + slight downward trend as departure approaches (booking window)
+        wave = sin((i / days) * 2 * pi) * 0.10
+        noise = (rng.random() - 0.5) * 0.14
+        trend = -0.03 * (i / days)  # small drop as we approach
+        price = center * (1 + wave + noise + trend)
+        history.append({
+            "day_offset": -(days - 1 - i),  # -29 .. 0
+            "price_eur": round(price, 2),
+        })
+
+    prices = [h["price_eur"] for h in history]
+    current_price = prices[-1]
+    lowest = min(prices)
+    highest = max(prices)
+    avg = sum(prices) / len(prices)
+    week_avg = sum(prices[-7:]) / 7
+    prev_week_avg = sum(prices[-14:-7]) / 7
+    change_pct = ((week_avg - prev_week_avg) / prev_week_avg) * 100 if prev_week_avg else 0.0
+
+    if change_pct <= -3:
+        trend_dir = "falling"
+    elif change_pct >= 3:
+        trend_dir = "rising"
+    else:
+        trend_dir = "stable"
+
+    # Simple heuristic recommendation (Gemini will refine reasoning)
+    if current_price <= lowest * 1.05 and trend_dir != "rising":
+        rec_action = "BUY_NOW"
+    elif trend_dir == "falling":
+        rec_action = "WAIT"
+    elif trend_dir == "rising" and current_price >= avg:
+        rec_action = "BUY_NOW"
+    else:
+        rec_action = "WATCH"
+
+    return {
+        "history": history,
+        "current_price_eur": round(current_price, 2),
+        "lowest_price_eur": round(lowest, 2),
+        "highest_price_eur": round(highest, 2),
+        "average_price_eur": round(avg, 2),
+        "week_change_pct": round(change_pct, 1),
+        "trend": trend_dir,
+        "recommendation_heuristic": rec_action,
+    }
+
+
+async def _gemini_flight_reasoning(
+    origin: str, destination: str, travel_month: str,
+    stats: Dict[str, Any], language: str,
+) -> Dict[str, str]:
+    """Ask Gemini for a short recommendation + 2-3 bullet reasoning."""
+    lang_names = {
+        "en": "English", "it": "Italian", "es": "Spanish",
+        "fr": "French", "de": "German",
+    }
+    target_lang = lang_names.get(language, "English")
+
+    system = (
+        "You are WeFly's flight price advisor. Given price statistics for a route, "
+        "you provide a very concise BUY_NOW / WAIT / WATCH recommendation with 2-3 short bullet reasons. "
+        f"ALL text must be in {target_lang}. Respond in strict JSON only."
+    )
+
+    schema = {
+        "action": "one of: BUY_NOW | WAIT | WATCH",
+        "headline": f"3-6 word punchy headline in {target_lang}",
+        "reasons": [f"reason 1 in {target_lang}", f"reason 2 in {target_lang}", f"reason 3 in {target_lang}"],
+        "best_day_hint": f"e.g. 'Book on Tuesdays' or 'Fly Wed→Wed' in {target_lang}"
+    }
+
+    prompt = (
+        f"Route: {origin} → {destination}. Travel month: {travel_month}. "
+        f"Current price: €{stats['current_price_eur']}, 30-day low: €{stats['lowest_price_eur']}, "
+        f"30-day high: €{stats['highest_price_eur']}, avg: €{stats['average_price_eur']}, "
+        f"7-day trend: {stats['trend']} ({stats['week_change_pct']:+.1f}%). "
+        f"Heuristic suggests: {stats['recommendation_heuristic']}. "
+        f"Give the traveler a clear recommendation and 3 concise reasons. "
+        f"Respond ONLY in JSON matching this schema:\n{json.dumps(schema)}"
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"wefly-flt-{uuid.uuid4().hex[:8]}",
+        system_message=system,
+    ).with_model("gemini", "gemini-3-flash-preview")
+
+    response_text = ""
+    from emergentintegrations.llm.chat import TextDelta, StreamDone
+    async for ev in chat.stream_message(UserMessage(text=prompt)):
+        if isinstance(ev, TextDelta):
+            response_text += ev.content
+        elif isinstance(ev, StreamDone):
+            break
+
+    cleaned = response_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(json)?", "", cleaned).strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if not m:
+            data = {}
+        else:
+            try:
+                data = json.loads(m.group(0))
+            except Exception:
+                data = {}
+    # Sanitize
+    action = (data.get("action") or stats["recommendation_heuristic"]).upper().strip()
+    if action not in ("BUY_NOW", "WAIT", "WATCH"):
+        action = stats["recommendation_heuristic"]
+    return {
+        "action": action,
+        "headline": (data.get("headline") or "").strip() or {
+            "en": "Save on your flight", "it": "Risparmia sul volo",
+        }.get(language, "Save on your flight"),
+        "reasons": data.get("reasons") or [],
+        "best_day_hint": (data.get("best_day_hint") or "").strip(),
+    }
+
+
+@api.post("/flights/monitor")
+async def monitor_flight(payload: FlightMonitorIn):
+    stats = build_price_history(payload.origin_city, payload.destination_city, payload.travel_month)
+    ai = await _gemini_flight_reasoning(
+        payload.origin_city, payload.destination_city, payload.travel_month,
+        stats, payload.language,
+    )
+
+    # Skyscanner affiliate deep link (uses existing affiliate builder)
+    _, skyscanner_url = build_affiliate_url(
+        "Skyscanner", "flight",
+        payload.destination_city, "",
+        f"flight-monitor-{payload.origin_city.lower().replace(' ', '-')}-{payload.destination_city.lower().replace(' ', '-')}",
+    )
+
+    return {
+        "origin_city": payload.origin_city,
+        "destination_city": payload.destination_city,
+        "origin_code": infer_iata(payload.origin_city),
+        "destination_code": infer_iata(payload.destination_city),
+        "travel_month": payload.travel_month,
+        "current_price_eur": stats["current_price_eur"],
+        "lowest_price_eur": stats["lowest_price_eur"],
+        "highest_price_eur": stats["highest_price_eur"],
+        "average_price_eur": stats["average_price_eur"],
+        "week_change_pct": stats["week_change_pct"],
+        "trend": stats["trend"],
+        "history": stats["history"],
+        "recommendation": ai,
+        "skyscanner_url": skyscanner_url,
+    }
+
+
+class FlightWatchIn(BaseModel):
+    origin_city: str
+    destination_city: str
+    travel_month: str
+    target_price_eur: Optional[float] = None
+
+
+@api.post("/flights/watchlist")
+async def add_flight_watch(payload: FlightWatchIn, user=Depends(get_current_user)):
+    watch_id = f"fw_{uuid.uuid4().hex[:12]}"
+    await db.flight_watches.insert_one({
+        "watch_id": watch_id,
+        "user_id": user["user_id"],
+        "origin_city": payload.origin_city,
+        "destination_city": payload.destination_city,
+        "travel_month": payload.travel_month,
+        "target_price_eur": payload.target_price_eur,
+        "created_at": datetime.now(timezone.utc),
+    })
+    return {"watch_id": watch_id}
+
+
+@api.get("/flights/watchlist")
+async def list_flight_watches(user=Depends(get_current_user)):
+    cursor = db.flight_watches.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1)
+    items = await cursor.to_list(100)
+    return {"watches": items}
+
+
+@api.delete("/flights/watchlist/{watch_id}")
+async def remove_flight_watch(watch_id: str, user=Depends(get_current_user)):
+    await db.flight_watches.delete_one({"watch_id": watch_id, "user_id": user["user_id"]})
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------
 # App wiring
 # ------------------------------------------------------------------
@@ -1760,6 +2024,8 @@ async def on_startup():
     await db.bookings.create_index("user_id")
     await db.bookings.create_index("stripe_session_id", unique=True, sparse=True)
     await db.stripe_events.create_index("event_id", unique=True)
+    await db.flight_watches.create_index("watch_id", unique=True)
+    await db.flight_watches.create_index("user_id")
 
 
 @app.on_event("shutdown")

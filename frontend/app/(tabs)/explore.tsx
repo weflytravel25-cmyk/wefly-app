@@ -100,6 +100,25 @@ export default function Explore() {
           </View>
         </View>
 
+        {/* Flight Price Monitor CTA card */}
+        <Pressable
+          onPress={() => router.push("/flights")}
+          style={({ pressed }) => [styles.flightCard, pressed && { opacity: 0.94 }]}
+          testID="explore-flight-monitor"
+        >
+          <View style={styles.flightIcon}>
+            <Ionicons name="trending-down" size={22} color={colors.onBrandSecondary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.flightCardTitle}>{t("explore.flights.card.title")}</Text>
+            <Text style={styles.flightCardSub}>{t("explore.flights.card.sub")}</Text>
+          </View>
+          <View style={styles.flightCta}>
+            <Text style={styles.flightCtaText}>{t("explore.flights.card.cta")}</Text>
+            <Ionicons name="arrow-forward" size={14} color={colors.onSurface} />
+          </View>
+        </Pressable>
+
         {/* Group packages carousel */}
         {packages.length > 0 && (
           <View style={styles.section}>
@@ -296,6 +315,54 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
   },
   section: { marginTop: spacing.xl },
+  flightCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    backgroundColor: colors.surfaceInverse,
+    marginHorizontal: spacing.xl,
+    marginTop: spacing.xl,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    ...shadows.card,
+  },
+  flightIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.brandSecondary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  flightCardTitle: {
+    color: "#fff",
+    fontFamily: fonts.displayBold,
+    fontSize: 15,
+    fontWeight: "800",
+    letterSpacing: -0.2,
+  },
+  flightCardSub: {
+    color: "rgba(255,255,255,0.7)",
+    fontFamily: fonts.body,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  flightCta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: colors.brandSecondary,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  flightCtaText: {
+    color: colors.onSurface,
+    fontFamily: fonts.displayBold,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
   sectionHeader: { paddingHorizontal: spacing.xl, marginBottom: spacing.md },
   sectionHeaderRow: {
     flexDirection: "row",

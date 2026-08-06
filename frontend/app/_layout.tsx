@@ -37,6 +37,7 @@ export default function RootLayout() {
               <Stack.Screen name="login" />
               <Stack.Screen name="(tabs)" />
               <Stack.Screen name="itinerary/[id]" options={{ presentation: "card" }} />
+              <Stack.Screen name="flights" options={{ presentation: "card" }} />
               <Stack.Screen name="community/[id]" options={{ presentation: "card" }} />
               <Stack.Screen name="community/new" options={{ presentation: "modal" }} />
               <Stack.Screen name="packages/index" options={{ presentation: "card" }} />

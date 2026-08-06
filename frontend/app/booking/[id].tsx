@@ -97,7 +97,7 @@ export default function BookingStatus() {
           )}
           {!done && !failed && (
             <Text style={styles.hint}>
-              We're confirming the payment. This usually takes a few seconds.
+              We&apos;re confirming the payment. This usually takes a few seconds.
             </Text>
           )}
         </View>
