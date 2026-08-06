@@ -23,6 +23,18 @@ const en: Dict = {
   "login.google": "Continue with Google",
   "login.footer": "WF · GATE 24 · 07:35",
 
+  // Onboarding
+  "onboarding.title": "Travel your way, together.",
+  "onboarding.subtitle": "AI itineraries, group trips with new friends, and ready-to-book adventures — all in one app.",
+  "onboarding.f1.title": "AI trip designer",
+  "onboarding.f1.sub": "Personalized day-by-day plans in seconds",
+  "onboarding.f2.title": "Community trips",
+  "onboarding.f2.sub": "Join fellow travelers on shared adventures",
+  "onboarding.f3.title": "Curated group packages",
+  "onboarding.f3.sub": "Ready-to-book experiences at Gen Z prices",
+  "onboarding.cta": "Get started",
+  "onboarding.legal": "By continuing you accept our Terms & Privacy",
+
   // Tabs
   "tab.explore": "Explore",
   "tab.generate": "Generate",
@@ -165,6 +177,17 @@ const it: Dict = {
   "login.subtitle": "Itinerari con AI. Prezzi da studente. Zero fronzoli.",
   "login.google": "Continua con Google",
   "login.footer": "WF · GATE 24 · 07:35",
+
+  "onboarding.title": "Viaggia a modo tuo, insieme.",
+  "onboarding.subtitle": "Itinerari AI, viaggi di gruppo con nuovi amici e avventure pronte da prenotare — tutto in un'app.",
+  "onboarding.f1.title": "AI trip designer",
+  "onboarding.f1.sub": "Piani giornalieri personalizzati in secondi",
+  "onboarding.f2.title": "Viaggi community",
+  "onboarding.f2.sub": "Unisciti ad altri viaggiatori nelle avventure condivise",
+  "onboarding.f3.title": "Pacchetti di gruppo curati",
+  "onboarding.f3.sub": "Esperienze pronte da prenotare a prezzi Gen Z",
+  "onboarding.cta": "Inizia",
+  "onboarding.legal": "Continuando accetti Termini e Privacy",
 
   "tab.explore": "Esplora",
   "tab.generate": "Crea",

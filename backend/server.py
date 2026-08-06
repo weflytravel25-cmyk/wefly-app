@@ -1272,6 +1272,7 @@ async def generate_roadtrip_with_gemini(payload: RoadTripGenerateIn) -> Dict[str
         f"Plan a road trip visiting these cities in order (with days per stop): {stops_desc}. "
         f"Departure city: {payload.departure_city or payload.stops[0].city}. "
         f"Budget: {payload.budget}. Interests: {interests_str}. "
+        f"{('Travel dates: ' + payload.travel_dates + '. Take season into account (weather, seasonal events). ') if payload.travel_dates else ''}"
         f"For every transition between cities, add a day (or a morning activity) with category='transport', "
         f"partner='FlixBus', title referring to the bus route (e.g. 'FlixBus: {payload.stops[0].city} → {payload.stops[1].city if len(payload.stops)>1 else '...'}'). "
         f"Total days = sum of days per stop. Structure days sequentially, marking `stop_city` for each day. "
@@ -1349,6 +1350,9 @@ async def generate_roadtrip(payload: RoadTripGenerateIn, request: Request):
         "saved": False,
         "trip_type": "road_trip",
         "stops": [s.dict() for s in payload.stops],
+        "travel_dates": payload.travel_dates,
+        "language": payload.language,
+        "chat_history": [],
     }
     await db.itineraries.insert_one({**itin_doc})
     itin_doc.pop("_id", None)
