@@ -120,6 +120,7 @@ export const api = {
     departure_date?: string;
     return_date?: string;
     trip_type?: "one_way" | "round_trip";
+    cabin_class?: "economy" | "premium_economy" | "business" | "first";
     travel_month?: string;
     language?: string;
   }) => request<any>("/flights/monitor", { method: "POST", body: JSON.stringify(payload) }),
@@ -129,6 +130,7 @@ export const api = {
     departure_date?: string;
     return_date?: string;
     trip_type?: "one_way" | "round_trip";
+    cabin_class?: "economy" | "premium_economy" | "business" | "first";
     travel_month?: string;
     target_price_eur?: number;
   }) => request<{ watch_id: string }>("/flights/watchlist", { method: "POST", body: JSON.stringify(payload) }, true),

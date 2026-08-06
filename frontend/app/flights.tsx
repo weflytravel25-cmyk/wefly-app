@@ -13,6 +13,14 @@ import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 import { DateRangePicker } from "@/src/components/DateRangePicker";
 
 type TripType = "one_way" | "round_trip";
+type CabinClass = "economy" | "premium_economy" | "business" | "first";
+
+const CABIN_CLASSES: { value: CabinClass; icon: any }[] = [
+  { value: "economy", icon: "airplane-outline" },
+  { value: "premium_economy", icon: "airplane" },
+  { value: "business", icon: "briefcase-outline" },
+  { value: "first", icon: "diamond-outline" },
+];
 
 const ACTION_STYLES: Record<string, { bg: string; text: string; icon: any }> = {
   BUY_NOW: { bg: "#10B981", text: "#062E1A", icon: "flash" },
@@ -47,6 +55,7 @@ export default function Flights() {
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
   const [tripType, setTripType] = useState<TripType>("round_trip");
+  const [cabinClass, setCabinClass] = useState<CabinClass>("economy");
   const [departureDate, setDepartureDate] = useState<string | null>(null);
   const [returnDate, setReturnDate] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -72,6 +81,7 @@ export default function Flights() {
         origin_city: origin.trim(),
         destination_city: destination.trim(),
         trip_type: tripType,
+        cabin_class: cabinClass,
         departure_date: departureDate || undefined,
         return_date: tripType === "round_trip" ? returnDate || undefined : undefined,
         language: lang,
@@ -82,7 +92,7 @@ export default function Flights() {
     } finally {
       setLoading(false);
     }
-  }, [origin, destination, tripType, departureDate, returnDate, lang]);
+  }, [origin, destination, tripType, cabinClass, departureDate, returnDate, lang]);
 
   const openGoogleFlights = () => {
     const url = data?.google_flights_url || data?.skyscanner_url;
@@ -96,6 +106,7 @@ export default function Flights() {
         origin_city: data.origin_city,
         destination_city: data.destination_city,
         trip_type: data.trip_type,
+        cabin_class: data.cabin_class,
         departure_date: data.departure_date || undefined,
         return_date: data.return_date || undefined,
         target_price_eur: data.lowest_price_eur,
@@ -212,6 +223,38 @@ export default function Flights() {
             </View>
           </View>
 
+          {/* Cabin class */}
+          <View style={styles.field}>
+            <Text style={styles.label}>{t("flights.form.cabin")}</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.cabinRow}
+              testID="cabin-class-row"
+            >
+              {CABIN_CLASSES.map((c) => {
+                const active = c.value === cabinClass;
+                return (
+                  <Pressable
+                    key={c.value}
+                    onPress={() => setCabinClass(c.value)}
+                    style={[styles.cabinChip, active && styles.cabinChipActive]}
+                    testID={`cabin-${c.value}`}
+                  >
+                    <Ionicons
+                      name={c.icon}
+                      size={13}
+                      color={active ? "#fff" : colors.onSurfaceTertiary}
+                    />
+                    <Text style={[styles.cabinChipText, active && styles.cabinChipTextActive]}>
+                      {t(`flights.cabin.${c.value}`)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
           {/* Date picker trigger */}
           <View style={styles.field}>
             <Text style={styles.label}>{t("flights.form.dates")}</Text>
@@ -286,6 +329,14 @@ export default function Flights() {
 
               {/* Trip meta row */}
               <View style={styles.metaRow}>
+                {data.cabin_class ? (
+                  <View style={[styles.metaChip, styles.metaChipCabin]}>
+                    <Ionicons name="briefcase-outline" size={12} color={colors.onBrandSecondary} />
+                    <Text style={[styles.metaChipText, { color: colors.onBrandSecondary }]}>
+                      {t(`flights.cabin.${data.cabin_class}`)}
+                    </Text>
+                  </View>
+                ) : null}
                 {data.departure_date ? (
                   <View style={styles.metaChip}>
                     <Ionicons name="calendar-outline" size={12} color={colors.brandPrimary} />
@@ -631,6 +682,39 @@ const styles = StyleSheet.create({
     color: "#fff",
   },
 
+  // Cabin class chips
+  cabinRow: {
+    gap: 6,
+    paddingRight: spacing.md,
+    flexShrink: 0,
+  },
+  cabinChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 38,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSecondary,
+    flexShrink: 0,
+  },
+  cabinChipActive: {
+    borderColor: colors.brandPrimary,
+    backgroundColor: colors.brandPrimary,
+  },
+  cabinChipText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 13,
+    color: colors.onSurface,
+    fontWeight: "700",
+    letterSpacing: 0.2,
+  },
+  cabinChipTextActive: {
+    color: "#fff",
+  },
+
   field: { marginBottom: spacing.md },
   label: {
     fontFamily: fonts.bodyBold,
@@ -764,6 +848,9 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: radius.pill,
     backgroundColor: colors.brandTertiary,
+  },
+  metaChipCabin: {
+    backgroundColor: colors.brandSecondary,
   },
   metaChipText: {
     fontFamily: fonts.bodyBold,

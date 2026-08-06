@@ -617,6 +617,7 @@ def url_google_flights(
     departure_date: Optional[str] = None,
     return_date: Optional[str] = None,
     travel_month: Optional[str] = None,
+    cabin_class: Optional[str] = None,
 ) -> str:
     """Deep-link into Google Flights search. No affiliate program — pure UTM tracking.
 
@@ -635,6 +636,16 @@ def url_google_flights(
             parts.append(f"returning {return_date}")
     elif (travel_month or "").strip():
         parts.append(f"in {travel_month.strip()}")
+    # Append cabin class as natural-language hint (Google Flights parses this)
+    cabin_map = {
+        "economy": None,  # default, no suffix
+        "premium_economy": "Premium Economy",
+        "business": "Business class",
+        "first": "First class",
+    }
+    cabin_suffix = cabin_map.get((cabin_class or "").lower())
+    if cabin_suffix:
+        parts.append(cabin_suffix)
     query = " ".join(parts) if parts else f"Flights to {dest_s or 'destination'}"
     base = f"https://www.google.com/travel/flights?q={quote_plus(query)}&curr=EUR"
     return with_utm(base, campaign, "google-flights")
@@ -1902,6 +1913,8 @@ class FlightMonitorIn(BaseModel):
     departure_date: Optional[str] = None  # YYYY-MM-DD
     return_date: Optional[str] = None     # YYYY-MM-DD (only for round-trip)
     trip_type: str = "round_trip"         # "one_way" | "round_trip"
+    # Cabin class: "economy" | "premium_economy" | "business" | "first"
+    cabin_class: str = "economy"
     # Legacy fallback (still accepted): travel_month like "June 2026"
     travel_month: Optional[str] = None
     language: str = "en"
@@ -1927,6 +1940,19 @@ _MONTH_MULT = [
     0.75, 0.75, 0.85, 0.95, 1.05, 1.25,
     1.45, 1.50, 1.05, 0.90, 0.80, 1.35,
 ]
+
+# Cabin class multiplier vs base economy
+_CABIN_CLASS_MULT: Dict[str, float] = {
+    "economy": 1.0,
+    "premium_economy": 1.65,
+    "business": 3.50,
+    "first": 6.20,
+}
+
+
+def _cabin_multiplier(cabin_class: Optional[str]) -> float:
+    return _CABIN_CLASS_MULT.get((cabin_class or "economy").lower(), 1.0)
+
 
 # Departure weekday multiplier (Mon=0 .. Sun=6). Fri/Sun are pricier, Tue/Wed cheaper.
 _DEP_WEEKDAY_MULT = [0.97, 0.92, 0.93, 1.02, 1.12, 1.05, 1.10]
@@ -2007,6 +2033,7 @@ def build_price_history(
     departure_date: Optional[date],
     return_date: Optional[date],
     trip_type: str,
+    cabin_class: str = "economy",
     fallback_month: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Deterministic pseudo-random 30-day price history for THIS specific date pair.
@@ -2018,6 +2045,7 @@ def build_price_history(
     from math import sin, pi, cos
 
     base = _base_price(origin, destination)
+    cabin_mult = _cabin_multiplier(cabin_class)
 
     # Seasonality: use departure month if provided, otherwise fallback text.
     if departure_date is not None:
@@ -2060,6 +2088,7 @@ def build_price_history(
         (departure_date.isoformat() if departure_date else fallback_month or ""),
         (return_date.isoformat() if return_date else ""),
         trip_type,
+        (cabin_class or "economy").lower(),
     ])
     seed = sum(ord(c) * (i + 1) for i, c in enumerate(seed_str))
     rng = random.Random(seed)
@@ -2074,8 +2103,8 @@ def build_price_history(
         offset = -(days - 1 - i)  # -29..0 (i.e. 29 days ago .. today)
         # At day `offset` in the past, days-until-departure was: dtd_now - offset
         dtd_at_that_time = dtd_now - offset
-        # Base center price:
-        center_route = base * month_mult * weekday_mult * duration_mult * trip_type_mult
+        # Base center price (cabin class applied once, top-level):
+        center_route = base * month_mult * weekday_mult * duration_mult * trip_type_mult * cabin_mult
         # Advance-purchase curve
         ap_mult = _advance_purchase_multiplier(dtd_at_that_time)
         # Small sinusoidal + noise around this centered price
@@ -2152,6 +2181,7 @@ async def _gemini_flight_reasoning(
     origin: str, destination: str,
     trip_type: str,
     departure_date: Optional[date], return_date: Optional[date],
+    cabin_class: str,
     stats: Dict[str, Any], language: str,
 ) -> Dict[str, Any]:
     """Ask Gemini for a short recommendation + specific reasons + weekday & booking window advice."""
@@ -2168,8 +2198,15 @@ async def _gemini_flight_reasoning(
     dtd = stats["days_until_departure"]
     duration = stats.get("duration_days")
 
+    cabin_readable = {
+        "economy": "Economy",
+        "premium_economy": "Premium Economy",
+        "business": "Business",
+        "first": "First",
+    }.get((cabin_class or "economy").lower(), "Economy")
+
     system = (
-        "You are WeFly's flight price advisor. You get real numeric stats + specific travel dates. "
+        "You are WeFly's flight price advisor. You get real numeric stats + specific travel dates + cabin class. "
         "Provide a concise BUY_NOW / WAIT / WATCH recommendation with 2-3 short bullet reasons "
         "that reference the specific numbers (%, €, days), plus a best day-of-week to fly, "
         "and a best booking-window tip. "
@@ -2197,15 +2234,16 @@ async def _gemini_flight_reasoning(
     )
 
     prompt = (
-        f"Route: {origin} → {destination}. Trip: {trip_desc}. "
+        f"Route: {origin} → {destination}. Trip: {trip_desc}. Cabin class: {cabin_readable}. "
         f"Days until departure: {dtd}. "
-        f"Current price: €{stats['current_price_eur']} (round-trip economy simulated). "
+        f"Current price: €{stats['current_price_eur']} ({cabin_readable} class simulated). "
         f"30-day low: €{stats['lowest_price_eur']}, high: €{stats['highest_price_eur']}, avg: €{stats['average_price_eur']}. "
         f"Weekly trend: {stats['trend']} ({stats['week_change_pct']:+.1f}%). "
         f"Cheapest departure weekday historically: {best_dep_wd}. "
         + (f"Cheapest return weekday: {best_ret_wd}. " if best_ret_wd else "")
         + f"Heuristic suggests: {stats['recommendation_heuristic']}. "
-        f"Give the traveler a clear recommendation and 3 short specific reasons. "
+        f"Give the traveler a clear recommendation and 3 short specific reasons "
+        f"(mention {cabin_readable} class if relevant, e.g. business fares are less volatile). "
         f"Respond ONLY in JSON matching this schema:\n{json.dumps(schema)}"
     )
 
@@ -2262,17 +2300,22 @@ async def _gemini_flight_reasoning(
 @api.post("/flights/monitor")
 async def monitor_flight(payload: FlightMonitorIn):
     trip_type = payload.trip_type if payload.trip_type in ("one_way", "round_trip") else "round_trip"
+    cabin_class = (payload.cabin_class or "economy").lower()
+    if cabin_class not in _CABIN_CLASS_MULT:
+        cabin_class = "economy"
     departure_date = _parse_iso(payload.departure_date)
     return_date = _parse_iso(payload.return_date) if trip_type == "round_trip" else None
 
     stats = build_price_history(
         payload.origin_city, payload.destination_city,
         departure_date, return_date, trip_type,
+        cabin_class=cabin_class,
         fallback_month=payload.travel_month,
     )
     ai = await _gemini_flight_reasoning(
         payload.origin_city, payload.destination_city,
         trip_type, departure_date, return_date,
+        cabin_class,
         stats, payload.language,
     )
 
@@ -2285,6 +2328,7 @@ async def monitor_flight(payload: FlightMonitorIn):
         departure_date=departure_date.isoformat() if departure_date else None,
         return_date=return_date.isoformat() if return_date else None,
         travel_month=payload.travel_month,
+        cabin_class=cabin_class,
     )
 
     return {
@@ -2293,6 +2337,7 @@ async def monitor_flight(payload: FlightMonitorIn):
         "origin_code": infer_iata(payload.origin_city),
         "destination_code": infer_iata(payload.destination_city),
         "trip_type": trip_type,
+        "cabin_class": cabin_class,
         "departure_date": departure_date.isoformat() if departure_date else None,
         "return_date": return_date.isoformat() if return_date else None,
         "travel_month": payload.travel_month,
@@ -2317,6 +2362,7 @@ class FlightWatchIn(BaseModel):
     departure_date: Optional[str] = None
     return_date: Optional[str] = None
     trip_type: str = "round_trip"
+    cabin_class: str = "economy"
     travel_month: Optional[str] = None
     target_price_eur: Optional[float] = None
 
@@ -2332,6 +2378,7 @@ async def add_flight_watch(payload: FlightWatchIn, user=Depends(get_current_user
         "departure_date": payload.departure_date,
         "return_date": payload.return_date,
         "trip_type": payload.trip_type,
+        "cabin_class": payload.cabin_class,
         "travel_month": payload.travel_month,
         "target_price_eur": payload.target_price_eur,
         "created_at": datetime.now(timezone.utc),
