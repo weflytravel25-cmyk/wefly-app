@@ -101,8 +101,8 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
   },
   logo: {
-    width: 260,
-    height: 96,
+    width: 320,
+    height: 118,
     marginBottom: spacing.sm,
   },
   brandSub: {
