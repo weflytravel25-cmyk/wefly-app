@@ -100,25 +100,6 @@ export default function Explore() {
           </View>
         </View>
 
-        {/* Flight Price Monitor CTA card */}
-        <Pressable
-          onPress={() => router.push("/flights")}
-          style={({ pressed }) => [styles.flightCard, pressed && { opacity: 0.94 }]}
-          testID="explore-flight-monitor"
-        >
-          <View style={styles.flightIcon}>
-            <Ionicons name="trending-down" size={22} color={colors.onBrandSecondary} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.flightCardTitle}>{t("explore.flights.card.title")}</Text>
-            <Text style={styles.flightCardSub}>{t("explore.flights.card.sub")}</Text>
-          </View>
-          <View style={styles.flightCta}>
-            <Text style={styles.flightCtaText}>{t("explore.flights.card.cta")}</Text>
-            <Ionicons name="arrow-forward" size={14} color={colors.onSurface} />
-          </View>
-        </Pressable>
-
         {/* Group packages carousel */}
         {packages.length > 0 && (
           <View style={styles.section}>

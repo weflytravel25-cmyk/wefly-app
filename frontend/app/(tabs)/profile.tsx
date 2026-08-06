@@ -1,18 +1,56 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, Modal } from "react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, Pressable, Modal, Switch } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useI18n, LANGS, Lang } from "@/src/i18n";
+import { storage } from "@/src/utils/storage";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
+
+// Supported currencies
+const CURRENCIES: { code: string; label: string; symbol: string; flag: string }[] = [
+  { code: "EUR", label: "Euro", symbol: "€", flag: "🇪🇺" },
+  { code: "USD", label: "US Dollar", symbol: "$", flag: "🇺🇸" },
+  { code: "GBP", label: "British Pound", symbol: "£", flag: "🇬🇧" },
+  { code: "CHF", label: "Swiss Franc", symbol: "CHF", flag: "🇨🇭" },
+  { code: "JPY", label: "Japanese Yen", symbol: "¥", flag: "🇯🇵" },
+  { code: "CAD", label: "Canadian Dollar", symbol: "CA$", flag: "🇨🇦" },
+  { code: "AUD", label: "Australian Dollar", symbol: "A$", flag: "🇦🇺" },
+  { code: "SEK", label: "Swedish Krona", symbol: "kr", flag: "🇸🇪" },
+];
+
+const CURRENCY_KEY = "wefly_currency";
+const PRIVACY_KEY = "wefly_privacy";
+
+type PrivacyState = {
+  analytics: boolean;
+  marketing: boolean;
+  personalization: boolean;
+};
+
+const DEFAULT_PRIVACY: PrivacyState = {
+  analytics: true,
+  marketing: false,
+  personalization: true,
+};
 
 export default function Profile() {
   const { user, logout } = useAuth();
   const { t, lang, setLang } = useI18n();
   const [stats, setStats] = useState({ trips: 0, countries: 0, generated: 0 });
+
+  // UI state
   const [langOpen, setLangOpen] = useState(false);
+  const [currencyOpen, setCurrencyOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  // Persisted preferences
+  const [currency, setCurrency] = useState<string>("EUR");
+  const [privacy, setPrivacy] = useState<PrivacyState>(DEFAULT_PRIVACY);
+  // In-modal draft for privacy (so cancel discards changes)
+  const [privacyDraft, setPrivacyDraft] = useState<PrivacyState>(DEFAULT_PRIVACY);
 
   const loadStats = useCallback(async () => {
     try {
@@ -26,11 +64,49 @@ export default function Profile() {
     } catch {}
   }, []);
 
+  // Load preferences on mount
   useEffect(() => {
+    (async () => {
+      const cur = await storage.getItem<string>(CURRENCY_KEY, "");
+      if (cur && CURRENCIES.some((c) => c.code === cur)) setCurrency(cur);
+      const pr = await storage.getItem<string>(PRIVACY_KEY, "");
+      if (pr) {
+        try {
+          const parsed = JSON.parse(pr) as PrivacyState;
+          if (typeof parsed?.analytics === "boolean") {
+            setPrivacy(parsed);
+          }
+        } catch {}
+      }
+    })();
     loadStats();
   }, [loadStats]);
 
   const currentLang = LANGS.find((l) => l.code === lang) || LANGS[0];
+  const currentCurrency = useMemo(
+    () => CURRENCIES.find((c) => c.code === currency) || CURRENCIES[0],
+    [currency]
+  );
+  const privacyEnabledCount = useMemo(
+    () => Object.values(privacy).filter(Boolean).length,
+    [privacy]
+  );
+
+  const applyCurrency = async (code: string) => {
+    setCurrency(code);
+    await storage.setItem(CURRENCY_KEY, code);
+    setCurrencyOpen(false);
+  };
+
+  const openPrivacy = () => {
+    setPrivacyDraft(privacy);
+    setPrivacyOpen(true);
+  };
+  const savePrivacy = async () => {
+    setPrivacy(privacyDraft);
+    await storage.setItem(PRIVACY_KEY, JSON.stringify(privacyDraft));
+    setPrivacyOpen(false);
+  };
 
   return (
     <View style={styles.root} testID="profile-screen">
@@ -93,17 +169,31 @@ export default function Profile() {
             <Ionicons name="chevron-forward" size={16} color={colors.onSurfaceTertiary} />
           </Pressable>
 
-          <View style={styles.rowCard}>
-            <Ionicons name="globe-outline" size={20} color={colors.onSurface} />
+          <Pressable
+            style={({ pressed }) => [styles.rowCard, pressed && { opacity: 0.7 }]}
+            onPress={() => setCurrencyOpen(true)}
+            testID="currency-row"
+          >
+            <Ionicons name="cash-outline" size={20} color={colors.onSurface} />
             <Text style={styles.rowText}>{t("profile.currency")}</Text>
-            <Text style={styles.rowValue}>EUR</Text>
-          </View>
+            <Text style={styles.rowValue}>
+              {currentCurrency.flag} {currentCurrency.code}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.onSurfaceTertiary} />
+          </Pressable>
 
-          <View style={styles.rowCard}>
+          <Pressable
+            style={({ pressed }) => [styles.rowCard, pressed && { opacity: 0.7 }]}
+            onPress={openPrivacy}
+            testID="privacy-row"
+          >
             <Ionicons name="shield-checkmark-outline" size={20} color={colors.onSurface} />
             <Text style={styles.rowText}>{t("profile.privacy")}</Text>
-            <Text style={styles.rowValue}>{t("profile.privacy.value")}</Text>
-          </View>
+            <Text style={styles.rowValue}>
+              {t("profile.privacy.n.enabled", { n: privacyEnabledCount })}
+            </Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.onSurfaceTertiary} />
+          </Pressable>
         </View>
 
         <Pressable
@@ -158,6 +248,133 @@ export default function Profile() {
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Currency picker */}
+      <Modal
+        visible={currencyOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCurrencyOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setCurrencyOpen(false)}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            <View style={styles.modalHandle} />
+            <Text style={styles.modalTitle}>{t("profile.currency.title")}</Text>
+            <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+              {CURRENCIES.map((c) => {
+                const active = c.code === currency;
+                return (
+                  <Pressable
+                    key={c.code}
+                    onPress={() => applyCurrency(c.code)}
+                    style={({ pressed }) => [
+                      styles.langRow,
+                      active && styles.langRowActive,
+                      pressed && { opacity: 0.7 },
+                    ]}
+                    testID={`currency-option-${c.code}`}
+                  >
+                    <Text style={styles.langFlag}>{c.flag}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.langLabel, active && styles.langLabelActive]}>
+                        {c.code} · {c.label}
+                      </Text>
+                      <Text style={styles.currencySymbolSub}>{c.symbol}</Text>
+                    </View>
+                    {active && <Ionicons name="checkmark-circle" size={20} color={colors.brandSecondary} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Privacy picker */}
+      <Modal
+        visible={privacyOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPrivacyOpen(false)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setPrivacyOpen(false)}>
+          <Pressable style={[styles.modalCard, { paddingBottom: spacing.xl }]} onPress={() => {}}>
+            <View style={styles.modalHandle} />
+            <Text style={styles.modalTitle}>{t("profile.privacy.title")}</Text>
+            <Text style={styles.modalSubtitle}>{t("profile.privacy.subtitle")}</Text>
+
+            <PrivacyToggle
+              icon="analytics-outline"
+              label={t("profile.privacy.analytics")}
+              sub={t("profile.privacy.analytics.sub")}
+              value={privacyDraft.analytics}
+              onChange={(v) => setPrivacyDraft((p) => ({ ...p, analytics: v }))}
+              testID="toggle-analytics"
+            />
+            <PrivacyToggle
+              icon="mail-outline"
+              label={t("profile.privacy.marketing")}
+              sub={t("profile.privacy.marketing.sub")}
+              value={privacyDraft.marketing}
+              onChange={(v) => setPrivacyDraft((p) => ({ ...p, marketing: v }))}
+              testID="toggle-marketing"
+            />
+            <PrivacyToggle
+              icon="sparkles-outline"
+              label={t("profile.privacy.personalization")}
+              sub={t("profile.privacy.personalization.sub")}
+              value={privacyDraft.personalization}
+              onChange={(v) => setPrivacyDraft((p) => ({ ...p, personalization: v }))}
+              testID="toggle-personalization"
+            />
+
+            <Pressable
+              onPress={savePrivacy}
+              style={({ pressed }) => [styles.saveBtn, pressed && { opacity: 0.9 }]}
+              testID="privacy-save"
+            >
+              <Ionicons name="checkmark" size={18} color="#fff" />
+              <Text style={styles.saveBtnText}>{t("profile.privacy.save")}</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
+  );
+}
+
+function PrivacyToggle({
+  icon,
+  label,
+  sub,
+  value,
+  onChange,
+  testID,
+}: {
+  icon: any;
+  label: string;
+  sub: string;
+  value: boolean;
+  onChange: (v: boolean) => void;
+  testID: string;
+}) {
+  return (
+    <View style={styles.privacyRow}>
+      <View style={styles.privacyIconWrap}>
+        <Ionicons name={icon} size={18} color={colors.brandPrimary} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.privacyLabel}>{label}</Text>
+        <Text style={styles.privacySub}>{sub}</Text>
+      </View>
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        trackColor={{ false: colors.border, true: colors.brandSecondary }}
+        thumbColor={value ? colors.brandPrimary : "#F4F4F5"}
+        ios_backgroundColor={colors.border}
+        testID={testID}
+      />
     </View>
   );
 }
@@ -291,7 +508,7 @@ const styles = StyleSheet.create({
     color: colors.borderStrong,
   },
 
-  // Language modal
+  // Modals (shared)
   modalBackdrop: {
     flex: 1,
     backgroundColor: "rgba(11,17,32,0.6)",
@@ -317,6 +534,12 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "800",
     color: colors.onSurface,
+    marginBottom: 6,
+  },
+  modalSubtitle: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    color: colors.onSurfaceTertiary,
     marginBottom: spacing.lg,
   },
   langRow: {
@@ -340,5 +563,60 @@ const styles = StyleSheet.create({
   },
   langLabelActive: {
     fontWeight: "800",
+  },
+  currencySymbolSub: {
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    color: colors.onSurfaceTertiary,
+    marginTop: 2,
+  },
+
+  // Privacy modal
+  privacyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  privacyIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.brandTertiary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  privacyLabel: {
+    fontFamily: fonts.displayBold,
+    fontSize: 14,
+    color: colors.onSurface,
+    fontWeight: "700",
+  },
+  privacySub: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.onSurfaceTertiary,
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  saveBtn: {
+    marginTop: spacing.xl,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    height: 52,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandPrimary,
+    ...shadows.card,
+  },
+  saveBtnText: {
+    color: "#fff",
+    fontFamily: fonts.displayBold,
+    fontSize: 15,
+    fontWeight: "700",
+    letterSpacing: 0.4,
   },
 });

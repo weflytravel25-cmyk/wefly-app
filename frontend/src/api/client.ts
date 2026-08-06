@@ -113,31 +113,8 @@ export const api = {
       body: JSON.stringify({ message }),
     }, true),
 
-  // Flight price monitor
-  monitorFlight: (payload: {
-    origin_city: string;
-    destination_city: string;
-    departure_date?: string;
-    return_date?: string;
-    trip_type?: "one_way" | "round_trip";
-    cabin_class?: "economy" | "premium_economy" | "business" | "first";
-    travel_month?: string;
-    language?: string;
-  }) => request<any>("/flights/monitor", { method: "POST", body: JSON.stringify(payload) }),
-  addFlightWatch: (payload: {
-    origin_city: string;
-    destination_city: string;
-    departure_date?: string;
-    return_date?: string;
-    trip_type?: "one_way" | "round_trip";
-    cabin_class?: "economy" | "premium_economy" | "business" | "first";
-    travel_month?: string;
-    target_price_eur?: number;
-  }) => request<{ watch_id: string }>("/flights/watchlist", { method: "POST", body: JSON.stringify(payload) }, true),
-  listFlightWatches: () =>
-    request<{ watches: any[] }>("/flights/watchlist", { method: "GET" }, true),
-  removeFlightWatch: (watch_id: string) =>
-    request(`/flights/watchlist/${watch_id}`, { method: "DELETE" }, true),
+  // Flight price monitor — REMOVED. Feature deprecated because backend simulation was not
+  // precise enough. If we bring it back, wire it up to a real fares API (Duffel, Amadeus).
 
   // Community
   listCommunityTrips: () => request<{ trips: any[] }>("/community/trips", { method: "GET" }, true),
