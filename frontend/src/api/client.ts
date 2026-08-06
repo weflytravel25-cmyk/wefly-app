@@ -141,6 +141,34 @@ export const api = {
   leaveCommunityTrip: (id: string) =>
     request<any>(`/community/trips/${id}/leave`, { method: "POST" }, true),
 
+  // Community chat
+  listCommunityMessages: (id: string, since?: string) =>
+    request<{ messages: any[] }>(
+      `/community/trips/${id}/messages${since ? `?since=${encodeURIComponent(since)}` : ""}`,
+      { method: "GET" },
+      true
+    ),
+  postCommunityMessage: (id: string, content: string) =>
+    request<any>(`/community/trips/${id}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }, true),
+
+  // Community AI itinerary assistant
+  communityAssistItinerary: (payload: {
+    destination: string;
+    start_date: string;
+    end_date: string;
+    vibe?: string;
+    hint?: string;
+    language?: string;
+  }) =>
+    request<{ title_suggestion: string; description: string; highlights: string[] }>(
+      "/community/assist-itinerary",
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    ),
+
   // Packages
   listPackages: () => request<{ packages: any[] }>("/packages"),
   getPackage: (id: string) => request<any>(`/packages/${id}`),

@@ -101,3 +101,135 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+
+user_problem_statement: |
+  Add real-time-ish group chat (polling) inside every community trip so participants can talk,
+  and add an AI helper on the community trip creation page that generates title, description, and
+  daily highlights for the organizer (they can apply the suggestion or refine).
+
+backend:
+  - task: "Community group chat endpoints (post/list messages)"
+    implemented: true
+    working: "NA"
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added `POST /api/community/trips/{trip_id}/messages` and
+            `GET /api/community/trips/{trip_id}/messages?since=<iso>` gated by
+            `_require_participant(trip_id, user_id)`. Messages stored in `community_messages`.
+            Curl verified locally: post + list both return 200 for a participant.
+
+  - task: "Community AI itinerary assistant"
+    implemented: true
+    working: "NA"
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added `POST /api/community/assist-itinerary` using Emergent LLM key + Gemini
+            (gemini-3-flash-preview). Returns `{title_suggestion, description, highlights[]}`.
+            Multilingual (en/it/es/fr/de) via `language` field. Verified with curl (IT & EN).
+
+frontend:
+  - task: "Community detail: chat UI with polling"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/community/[id].tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Rewrote community detail. When user is a participant: shows GROUP CHAT with LIVE dot,
+            polls new messages every 4s using `since` timestamp, sticky composer at bottom with
+            send button and inline "Leave trip" link. When not a participant: locked panel with
+            call-to-action to join.
+            Screenshot verified chat renders and seed message shows correctly.
+
+  - task: "Community new: AI itinerary helper card"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/community/new.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added sage-green AI helper card between "vibe" and "description". Takes optional hint,
+            generates title/description/highlights via /api/community/assist-itinerary. Provides
+            "Use this" per block and "Use everything" (populates title + description with bulleted
+            highlights). Playwright verified end-to-end (Generate → suggestion → apply-all).
+
+  - task: "i18n keys (IT/EN/ES/FR/DE) for community chat + AI"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/src/i18n/index.tsx"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added `community.chat.*` and `community.ai.*` keys for all 5 languages.
+            Fallback to English handled by t() function.
+
+  - task: "API client: chat + AI-assist helpers"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/src/api/client.ts"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added listCommunityMessages(id, since?), postCommunityMessage(id, content),
+            communityAssistItinerary({destination,start_date,end_date,vibe?,hint?,language?}).
+
+metadata:
+  created_by: "main_agent"
+  version: "1.1"
+  test_sequence: 4
+  run_ui: false
+
+test_plan:
+  current_focus:
+    - "Community group chat endpoints (post/list messages)"
+    - "Community AI itinerary assistant"
+    - "Community detail: chat UI with polling"
+    - "Community new: AI itinerary helper card"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+    - agent: "main"
+      message: |
+        Delivered the two remaining community features:
+        1) Chat inside each organized trip (participants-only, polling every 4s).
+        2) AI helper on the trip creation screen that drafts title + description + daily highlights
+           in the current UI language (IT/EN/ES/FR/DE), with per-field "Use this" and one-tap
+           "Use everything".
+        Backend endpoints exercised manually via curl (post/list/assist) and frontend flow validated
+        with Playwright screenshots. Please run targeted tests on:
+          - Access control: non-participants receive 403 on chat endpoints
+          - `since` query parameter behavior on list-messages
+          - assist-itinerary returns non-empty title/description/highlights and Italian output
+            when `language: "it"`
+          - Frontend: sending a message updates the transcript immediately and via poll
+          - Frontend: "Use everything" populates title + description fields

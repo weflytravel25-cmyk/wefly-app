@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import {
   View, Text, StyleSheet, ScrollView, TextInput, Pressable,
-  ActivityIndicator, KeyboardAvoidingView, Platform,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Alert,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -12,8 +12,14 @@ import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const VIBES = ["chill", "party", "cultural", "adventure"];
 
+type Suggestion = {
+  title_suggestion: string;
+  description: string;
+  highlights: string[];
+};
+
 export default function CommunityNew() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const router = useRouter();
 
   const [title, setTitle] = useState("");
@@ -26,11 +32,68 @@ export default function CommunityNew() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // AI helper state
+  const [aiHint, setAiHint] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiSuggestion, setAiSuggestion] = useState<Suggestion | null>(null);
+  const [appliedTitle, setAppliedTitle] = useState(false);
+  const [appliedDesc, setAppliedDesc] = useState(false);
+
   const canSubmit =
     title.trim().length >= 3 &&
     destination.trim().length >= 2 &&
     description.trim().length >= 10 &&
     !loading;
+
+  const canAskAi =
+    destination.trim().length >= 2 &&
+    startDate.trim().length >= 8 &&
+    endDate.trim().length >= 8 &&
+    !aiLoading;
+
+  const askAi = async () => {
+    if (!canAskAi) {
+      Alert.alert("", t("community.ai.needs.dest"));
+      return;
+    }
+    setAiLoading(true);
+    setAppliedTitle(false);
+    setAppliedDesc(false);
+    try {
+      const r = await api.communityAssistItinerary({
+        destination: destination.trim(),
+        start_date: startDate.trim(),
+        end_date: endDate.trim(),
+        vibe,
+        hint: aiHint.trim() || undefined,
+        language: lang,
+      });
+      setAiSuggestion(r);
+    } catch (e: any) {
+      Alert.alert("AI", e?.message || "Failed to generate");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const applyTitle = () => {
+    if (!aiSuggestion?.title_suggestion) return;
+    setTitle(aiSuggestion.title_suggestion);
+    setAppliedTitle(true);
+  };
+  const applyDescription = () => {
+    if (!aiSuggestion) return;
+    let body = aiSuggestion.description || "";
+    if (aiSuggestion.highlights?.length) {
+      body += "\n\n" + aiSuggestion.highlights.map((h) => `• ${h}`).join("\n");
+    }
+    setDescription(body.trim());
+    setAppliedDesc(true);
+  };
+  const applyAll = () => {
+    applyTitle();
+    applyDescription();
+  };
 
   const submit = async () => {
     setError(null);
@@ -154,6 +217,119 @@ export default function CommunityNew() {
             </ScrollView>
           </Field>
 
+          {/* AI Helper */}
+          <View style={styles.aiCard} testID="ai-card">
+            <View style={styles.aiHeader}>
+              <View style={styles.aiSparkle}>
+                <Ionicons name="sparkles" size={14} color={colors.onBrandSecondary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.aiTitle}>{t("community.ai.title")}</Text>
+                <Text style={styles.aiSubtitle}>{t("community.ai.sub")}</Text>
+              </View>
+            </View>
+
+            <TextInput
+              testID="ai-hint"
+              value={aiHint}
+              onChangeText={setAiHint}
+              placeholder={t("community.ai.hint.ph")}
+              placeholderTextColor={colors.onSurfaceTertiary}
+              style={[styles.input, { backgroundColor: "#fff", marginTop: spacing.md }]}
+              maxLength={180}
+            />
+
+            <Pressable
+              onPress={askAi}
+              disabled={!canAskAi}
+              testID="ai-generate"
+              style={({ pressed }) => [
+                styles.aiCta,
+                !canAskAi && styles.aiCtaDisabled,
+                pressed && canAskAi && { opacity: 0.9 },
+              ]}
+            >
+              {aiLoading ? (
+                <>
+                  <ActivityIndicator size="small" color={colors.onBrandSecondary} />
+                  <Text style={styles.aiCtaText}>{t("community.ai.thinking")}</Text>
+                </>
+              ) : (
+                <>
+                  <Ionicons name="sparkles" size={14} color={colors.onBrandSecondary} />
+                  <Text style={styles.aiCtaText}>
+                    {aiSuggestion ? t("community.ai.retry") : t("community.ai.cta")}
+                  </Text>
+                </>
+              )}
+            </Pressable>
+
+            {aiSuggestion && (
+              <View style={styles.aiOut} testID="ai-suggestion">
+                <View style={styles.aiOutBlock}>
+                  <View style={styles.aiOutHead}>
+                    <Text style={styles.aiOutLabel}>{t("community.ai.title.label")}</Text>
+                    <Pressable
+                      onPress={applyTitle}
+                      hitSlop={8}
+                      testID="apply-title"
+                      style={styles.applyPill}
+                    >
+                      <Text style={styles.applyPillText}>
+                        {appliedTitle ? t("community.ai.applied") : t("community.ai.apply")}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.aiOutText}>{aiSuggestion.title_suggestion}</Text>
+                </View>
+
+                <View style={styles.aiOutBlock}>
+                  <View style={styles.aiOutHead}>
+                    <Text style={styles.aiOutLabel}>{t("community.ai.desc.label")}</Text>
+                    <Pressable
+                      onPress={applyDescription}
+                      hitSlop={8}
+                      testID="apply-desc"
+                      style={styles.applyPill}
+                    >
+                      <Text style={styles.applyPillText}>
+                        {appliedDesc ? t("community.ai.applied") : t("community.ai.apply")}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.aiOutText}>{aiSuggestion.description}</Text>
+                </View>
+
+                {aiSuggestion.highlights?.length ? (
+                  <View style={styles.aiOutBlock}>
+                    <View style={styles.aiOutHead}>
+                      <Text style={styles.aiOutLabel}>{t("community.ai.highlights.label")}</Text>
+                    </View>
+                    <View style={{ gap: 4 }}>
+                      {aiSuggestion.highlights.map((h, i) => (
+                        <View key={i} style={styles.hlRow}>
+                          <View style={styles.hlDot} />
+                          <Text style={styles.hlText}>{h}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+
+                <Pressable
+                  onPress={applyAll}
+                  testID="apply-all"
+                  style={({ pressed }) => [
+                    styles.applyAll, pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <Ionicons name="checkmark-done" size={14} color="#fff" />
+                  <Text style={styles.applyAllText}>{t("community.ai.apply.all")}</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+
           <Field label={t("community.form.description")}>
             <TextInput
               testID="input-desc"
@@ -246,6 +422,96 @@ const styles = StyleSheet.create({
   chipActive: { borderColor: colors.brandPrimary, backgroundColor: colors.brandPrimary },
   chipText: { fontFamily: fonts.bodyBold, fontSize: 13, color: colors.onSurface, fontWeight: "600" },
   chipTextActive: { color: "#fff" },
+
+  // AI helper card
+  aiCard: {
+    backgroundColor: colors.brandTertiary,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    marginBottom: spacing.lg,
+    borderWidth: 1, borderColor: "rgba(15, 61, 30, 0.12)",
+    ...shadows.soft,
+  },
+  aiHeader: {
+    flexDirection: "row", alignItems: "center", gap: 10,
+  },
+  aiSparkle: {
+    width: 28, height: 28, borderRadius: 14,
+    backgroundColor: colors.brandSecondary,
+    alignItems: "center", justifyContent: "center",
+  },
+  aiTitle: {
+    fontFamily: fonts.displayBold, fontWeight: "800",
+    color: colors.onBrandTertiary, fontSize: 14, letterSpacing: 0.2,
+  },
+  aiSubtitle: {
+    fontFamily: fonts.body, fontSize: 12,
+    color: "rgba(15, 61, 30, 0.72)",
+    marginTop: 2,
+  },
+  aiCta: {
+    marginTop: spacing.md,
+    flexDirection: "row", alignItems: "center", justifyContent: "center",
+    gap: 8, height: 42, borderRadius: radius.pill,
+    backgroundColor: colors.brandSecondary,
+    borderWidth: 1, borderColor: "rgba(15,61,30,0.18)",
+  },
+  aiCtaDisabled: {
+    backgroundColor: colors.border,
+    borderColor: colors.border,
+  },
+  aiCtaText: {
+    fontFamily: fonts.displayBold, fontWeight: "700",
+    color: colors.onBrandSecondary,
+    letterSpacing: 0.4, fontSize: 13,
+  },
+  aiOut: { marginTop: spacing.md, gap: spacing.md },
+  aiOutBlock: {
+    backgroundColor: "#fff",
+    borderRadius: radius.md,
+    padding: spacing.md,
+    borderWidth: 1, borderColor: colors.border,
+  },
+  aiOutHead: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    marginBottom: 6,
+  },
+  aiOutLabel: {
+    fontFamily: fonts.mono, fontSize: 10, letterSpacing: 1.4,
+    color: colors.brandPrimary, fontWeight: "700",
+  },
+  aiOutText: {
+    fontFamily: fonts.body, fontSize: 14,
+    color: colors.onSurface, lineHeight: 20,
+  },
+  applyPill: {
+    paddingHorizontal: 10, paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandSecondary,
+  },
+  applyPillText: {
+    fontFamily: fonts.bodyBold, fontSize: 11,
+    color: colors.onBrandSecondary, fontWeight: "800",
+  },
+  hlRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  hlDot: {
+    width: 5, height: 5, borderRadius: 3,
+    backgroundColor: colors.brandPrimary, marginTop: 8,
+  },
+  hlText: {
+    fontFamily: fonts.body, fontSize: 13,
+    color: colors.onSurface, lineHeight: 19, flex: 1,
+  },
+  applyAll: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center",
+    gap: 6, height: 38, borderRadius: radius.pill,
+    backgroundColor: colors.brandPrimary,
+  },
+  applyAllText: {
+    fontFamily: fonts.displayBold, fontWeight: "800",
+    color: "#fff", fontSize: 12, letterSpacing: 0.4,
+  },
+
   errorBox: {
     flexDirection: "row", alignItems: "center", gap: 6,
     backgroundColor: "#FEF2F2", borderRadius: radius.md,

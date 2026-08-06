@@ -1208,6 +1208,138 @@ async def leave_community_trip(trip_id: str, user=Depends(get_current_user)):
     return _trip_to_out(doc, user["user_id"])
 
 
+# ---- Community CHAT ------------------------------------------------
+
+class CommunityMessageIn(BaseModel):
+    content: str = Field(min_length=1, max_length=500)
+
+
+async def _require_participant(trip_id: str, user_id: str) -> Dict[str, Any]:
+    doc = await db.community_trips.find_one({"trip_id": trip_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+    parts = doc.get("participants", []) or []
+    if not any(p.get("user_id") == user_id for p in parts):
+        raise HTTPException(status_code=403, detail="Only participants can access chat")
+    return doc
+
+
+@api.post("/community/trips/{trip_id}/messages")
+async def post_community_message(
+    trip_id: str, payload: CommunityMessageIn, user=Depends(get_current_user)
+):
+    await _require_participant(trip_id, user["user_id"])
+    msg = {
+        "message_id": f"cmsg_{uuid.uuid4().hex[:12]}",
+        "trip_id": trip_id,
+        "user_id": user["user_id"],
+        "name": user.get("name", "Traveler"),
+        "picture": user.get("picture"),
+        "content": payload.content.strip(),
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.community_messages.insert_one({**msg})
+    msg.pop("_id", None)
+    return msg
+
+
+@api.get("/community/trips/{trip_id}/messages")
+async def list_community_messages(
+    trip_id: str, user=Depends(get_current_user), limit: int = 100, since: Optional[str] = None
+):
+    await _require_participant(trip_id, user["user_id"])
+    query: Dict[str, Any] = {"trip_id": trip_id}
+    if since:
+        try:
+            since_dt = datetime.fromisoformat(since.replace("Z", "+00:00"))
+            query["created_at"] = {"$gt": since_dt}
+        except Exception:
+            pass
+    cursor = db.community_messages.find(query, {"_id": 0}).sort("created_at", 1)
+    items = await cursor.to_list(limit)
+    return {"messages": items}
+
+
+# ---- AI itinerary assistant for community trip creation ------------
+
+class CommunityAssistIn(BaseModel):
+    destination: str = Field(min_length=2, max_length=60)
+    start_date: str
+    end_date: str
+    vibe: Optional[str] = None
+    hint: Optional[str] = Field(default=None, max_length=200)
+    language: str = "en"
+
+
+@api.post("/community/assist-itinerary")
+async def community_assist_itinerary(payload: CommunityAssistIn, user=Depends(get_current_user)):
+    lang_names = {
+        "en": "English", "it": "Italian", "es": "Spanish",
+        "fr": "French", "de": "German",
+    }
+    target_lang = lang_names.get(payload.language, "English")
+
+    system = (
+        "You help travelers write a friendly, authentic pitch for a community group trip they're "
+        "organizing on WeFly. Keep it energetic but honest, Gen Z friendly, no cliches. "
+        f"ALL text must be in {target_lang}. Respond in strict JSON only."
+    )
+
+    schema = {
+        "title_suggestion": f"a punchy title (in {target_lang}, 3-6 words)",
+        "description": f"warm 3-4 sentence group-trip pitch (in {target_lang}, ~300 chars, first person plural 'we')",
+        "highlights": [
+            f"6-8 concrete daily bullets in {target_lang}",
+            "each bullet 5-9 words",
+        ]
+    }
+
+    vibe_line = f"Vibe: {payload.vibe}. " if payload.vibe else ""
+    hint_line = f"Extra user notes: {payload.hint}. " if payload.hint else ""
+
+    prompt = (
+        f"Trip: {payload.destination}, from {payload.start_date} to {payload.end_date}. "
+        f"{vibe_line}{hint_line}"
+        f"Write a group-trip pitch (JSON only) using this schema:\n{json.dumps(schema)}"
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"wefly-comm-{uuid.uuid4().hex[:8]}",
+        system_message=system,
+    ).with_model("gemini", "gemini-3-flash-preview")
+
+    response_text = ""
+    from emergentintegrations.llm.chat import TextDelta, StreamDone
+    async for ev in chat.stream_message(UserMessage(text=prompt)):
+        if isinstance(ev, TextDelta):
+            response_text += ev.content
+        elif isinstance(ev, StreamDone):
+            break
+
+    cleaned = response_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(json)?", "", cleaned).strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        data = json.loads(m.group(0)) if m else {}
+
+    highlights = data.get("highlights") or []
+    if isinstance(highlights, str):
+        highlights = [highlights]
+    highlights = [str(h).strip() for h in highlights if h][:8]
+
+    return {
+        "title_suggestion": (data.get("title_suggestion") or "").strip(),
+        "description": (data.get("description") or "").strip(),
+        "highlights": highlights,
+    }
+
+
 # ==================================================================
 # ROAD TRIP — multi-stop AI itinerary with FlixBus segments
 # ==================================================================
