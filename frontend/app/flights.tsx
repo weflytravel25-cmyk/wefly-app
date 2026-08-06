@@ -61,8 +61,9 @@ export default function Flights() {
     }
   }, [origin, destination, month, lang]);
 
-  const openSkyscanner = () => {
-    if (data?.skyscanner_url) Linking.openURL(data.skyscanner_url).catch(() => {});
+  const openGoogleFlights = () => {
+    const url = data?.google_flights_url || data?.skyscanner_url;
+    if (url) Linking.openURL(url).catch(() => {});
   };
 
   const addToWatchlist = useCallback(async () => {
@@ -283,9 +284,9 @@ export default function Flights() {
 
               {/* Actions */}
               <Pressable
-                onPress={openSkyscanner}
+                onPress={openGoogleFlights}
                 style={({ pressed }) => [styles.actionMain, pressed && { opacity: 0.9 }]}
-                testID="skyscanner-btn"
+                testID="google-flights-btn"
               >
                 <Ionicons name="search" size={18} color="#fff" />
                 <Text style={styles.actionMainText}>{t("flights.book.cta")}</Text>

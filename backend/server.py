@@ -610,6 +610,26 @@ def url_skyscanner(destination: str, campaign: str) -> str:
     return with_utm(base, campaign, "flight")
 
 
+def url_google_flights(origin: str, destination: str, travel_month: str, campaign: str) -> str:
+    """Deep-link into Google Flights search. No affiliate program — pure UTM tracking.
+
+    Google Flights accepts a natural-language `q` parameter and localizes results
+    from the visitor's browser locale (hl not required)."""
+    origin_s = (origin or "").strip()
+    dest_s = (destination or "").strip()
+    month_s = (travel_month or "").strip()
+    parts: List[str] = ["Flights"]
+    if origin_s:
+        parts.append(f"from {origin_s}")
+    if dest_s:
+        parts.append(f"to {dest_s}")
+    if month_s:
+        parts.append(f"in {month_s}")
+    query = " ".join(parts) if parts else f"Flights to {dest_s or 'destination'}"
+    base = f"https://www.google.com/travel/flights?q={quote_plus(query)}&curr=EUR"
+    return with_utm(base, campaign, "google-flights")
+
+
 def url_getyourguide(destination: str, campaign: str) -> str:
     base = f"https://www.getyourguide.com/s/?q={quote_plus(destination)}"
     if AffiliateConfig.GETYOURGUIDE_PARTNER_ID:
@@ -2066,10 +2086,10 @@ async def monitor_flight(payload: FlightMonitorIn):
         stats, payload.language,
     )
 
-    # Skyscanner affiliate deep link (uses existing affiliate builder)
-    _, skyscanner_url = build_affiliate_url(
-        "Skyscanner", "flight",
-        payload.destination_city, "",
+    # Google Flights deep-link (replaces Skyscanner for flight price monitoring).
+    # Includes origin, destination, and month for a pre-filled search.
+    google_flights_url = url_google_flights(
+        payload.origin_city, payload.destination_city, payload.travel_month,
         f"flight-monitor-{payload.origin_city.lower().replace(' ', '-')}-{payload.destination_city.lower().replace(' ', '-')}",
     )
 
@@ -2087,7 +2107,9 @@ async def monitor_flight(payload: FlightMonitorIn):
         "trend": stats["trend"],
         "history": stats["history"],
         "recommendation": ai,
-        "skyscanner_url": skyscanner_url,
+        "google_flights_url": google_flights_url,
+        # legacy alias kept for backward compat; frontend now uses google_flights_url
+        "skyscanner_url": google_flights_url,
     }
 
 
