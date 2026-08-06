@@ -66,6 +66,7 @@ class GenerateItineraryIn(BaseModel):
     interests: List[str] = []
     departure_city: Optional[str] = None
     language: str = "en"  # "en" | "it" | "es" | "fr" | "de"
+    travel_dates: Optional[str] = None  # e.g. "June 2026" or "10-17 June 2026"
 
 
 class Activity(BaseModel):
@@ -94,6 +95,12 @@ class EssentialPick(BaseModel):
     icon: str
 
 
+class ChatMessage(BaseModel):
+    role: str  # "user" | "assistant"
+    content: str
+    at: datetime
+
+
 class Itinerary(BaseModel):
     itinerary_id: str
     user_id: Optional[str] = None
@@ -109,6 +116,9 @@ class Itinerary(BaseModel):
     summary: str
     created_at: datetime
     saved: bool = False
+    travel_dates: Optional[str] = None
+    language: Optional[str] = None
+    chat_history: List[ChatMessage] = []
 
 
 class SaveItineraryIn(BaseModel):
@@ -484,6 +494,7 @@ async def generate_with_gemini(payload: GenerateItineraryIn) -> Dict[str, Any]:
         f"Budget tier: {payload.budget} (backpacker=~50€/day, smart=~120€/day, premium=~250€/day). "
         f"User interests: {interests_str}. "
         f"Departure city: {payload.departure_city or 'Milan (default)'}. "
+        f"{('Travel dates: ' + payload.travel_dates + '. Take season into account (weather, events, seasonal food). ') if payload.travel_dates else ''}"
         f"Include 4-6 activities per day mixing food (suggest specific restaurants), culture, and interest-specific spots. "
         f"On day 1 include a 'transport' activity (arrival) and a 'stay' activity (check-in). "
         f"Use realistic times and prices. "
@@ -808,12 +819,165 @@ async def generate_itinerary(payload: GenerateItineraryIn, request: Request):
         "summary": ai_data.get("summary", ""),
         "created_at": datetime.now(timezone.utc),
         "saved": False,
+        "travel_dates": payload.travel_dates,
+        "language": payload.language,
+        "chat_history": [],
     }
 
     await db.itineraries.insert_one({**itin_doc})
     # Remove _id (mongo mutated)
     itin_doc.pop("_id", None)
     return Itinerary(**itin_doc)
+
+
+class RefineIn(BaseModel):
+    message: str = Field(min_length=2, max_length=500)
+
+
+async def refine_with_gemini(itinerary_doc: Dict[str, Any], user_message: str) -> Dict[str, Any]:
+    """Ask Gemini to modify an existing itinerary based on a user request."""
+    lang_names = {
+        "en": "English", "it": "Italian (Italiano)", "es": "Spanish (Español)",
+        "fr": "French (Français)", "de": "German (Deutsch)",
+    }
+    target_lang = lang_names.get(itinerary_doc.get("language") or "en", "English")
+
+    # Compact the existing itinerary to send as context (drop affiliate URLs/UUIDs/timestamps)
+    compact_days = []
+    for day in itinerary_doc.get("days", []) or []:
+        compact_days.append({
+            "day": day.get("day"),
+            "title": day.get("title"),
+            "stop_city": day.get("stop_city"),
+            "activities": [
+                {
+                    "time": a.get("time"),
+                    "title": a.get("title"),
+                    "description": a.get("description"),
+                    "category": a.get("category"),
+                    "estimated_cost_eur": a.get("estimated_cost_eur"),
+                    "location": a.get("location"),
+                    "partner": a.get("partner"),
+                } for a in (day.get("activities") or [])
+            ],
+        })
+
+    # Compact chat history (last 6 messages max)
+    chat_hist = itinerary_doc.get("chat_history", [])[-6:]
+    history_text = ""
+    if chat_hist:
+        history_text = "Previous refinements (context):\n" + "\n".join(
+            [f"- {m.get('role', 'user')}: {m.get('content', '')[:200]}" for m in chat_hist]
+        ) + "\n"
+
+    current_itinerary_json = {
+        "destination": itinerary_doc.get("destination"),
+        "summary": itinerary_doc.get("summary"),
+        "duration_days": itinerary_doc.get("duration_days"),
+        "days": compact_days,
+        "recommended_stay": {"name": "", "subtitle": ""},
+        "recommended_transport": {"name": "", "subtitle": ""},
+        "recommended_tour": {"name": "", "subtitle": ""},
+        "total_estimated_cost_eur": itinerary_doc.get("total_estimated_cost_eur"),
+    }
+
+    schema_hint = {
+        "summary": f"updated summary in {target_lang}",
+        "assistant_note": f"1-sentence explanation of what you changed, in {target_lang}",
+        "days": [{
+            "day": 1, "title": "…", "stop_city": "optional",
+            "activities": [{
+                "time": "09:00", "title": "…", "description": "…",
+                "category": "food|culture|nightlife|nature|transport|stay|shopping|activity|tour|transfer",
+                "estimated_cost_eur": 0.0, "location": "…",
+                "partner": "OPTIONAL Booking.com|Expedia|Skyscanner|GetYourGuide|FlixBus|GoOpti|Tripadvisor|Amazon"
+            }]
+        }],
+        "recommended_stay": {"name": "…", "subtitle": "…"},
+        "recommended_transport": {"name": "…", "subtitle": "…"},
+        "recommended_tour": {"name": "…", "subtitle": "…"},
+        "total_estimated_cost_eur": 0.0
+    }
+
+    system = (
+        "You are WeFly, a travel planner. The user has an existing itinerary and wants to modify it. "
+        "Apply the user's requested changes to the existing itinerary while KEEPING the overall structure "
+        "(same destination, same duration in days unless the user asks otherwise, same day count). "
+        "Only change what the user asks for. Keep other days/activities intact. "
+        f"ALL text must be in {target_lang}. Respond in strict JSON only."
+    )
+
+    prompt = (
+        f"CURRENT ITINERARY (JSON):\n{json.dumps(current_itinerary_json, ensure_ascii=False)}\n\n"
+        f"{history_text}"
+        f"USER MODIFICATION REQUEST: {user_message}\n\n"
+        f"Return the FULL UPDATED itinerary as JSON following this schema exactly (no extra text):\n"
+        f"{json.dumps(schema_hint)}"
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"wefly-refine-{uuid.uuid4().hex[:8]}",
+        system_message=system,
+    ).with_model("gemini", "gemini-3-flash-preview")
+
+    response_text = ""
+    from emergentintegrations.llm.chat import TextDelta, StreamDone
+    async for ev in chat.stream_message(UserMessage(text=prompt)):
+        if isinstance(ev, TextDelta):
+            response_text += ev.content
+        elif isinstance(ev, StreamDone):
+            break
+
+    cleaned = response_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(json)?", "", cleaned).strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if not m:
+            raise HTTPException(status_code=502, detail="AI returned invalid JSON")
+        return json.loads(m.group(0))
+
+
+@api.post("/itineraries/{itinerary_id}/refine")
+async def refine_itinerary(itinerary_id: str, payload: RefineIn, request: Request):
+    doc = await db.itineraries.find_one({"itinerary_id": itinerary_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    # If itinerary is saved and has a user_id, require that user to be authenticated
+    me = await _optional_user(request)
+    if doc.get("user_id") and doc.get("saved") and (not me or me["user_id"] != doc["user_id"]):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    user_msg = payload.message.strip()
+    ai_data = await refine_with_gemini(doc, user_msg)
+    enriched_days, essentials = enrich_with_affiliates(ai_data, doc["destination"], itinerary_id)
+
+    now = datetime.now(timezone.utc)
+    new_history = list(doc.get("chat_history", []) or [])
+    new_history.append({"role": "user", "content": user_msg, "at": now})
+    assistant_note = ai_data.get("assistant_note") or "Updated your itinerary."
+    new_history.append({"role": "assistant", "content": assistant_note, "at": now})
+
+    updates = {
+        "days": enriched_days,
+        "essentials": [e.dict() for e in essentials],
+        "summary": ai_data.get("summary", doc.get("summary", "")),
+        "total_estimated_cost_eur": float(
+            ai_data.get("total_estimated_cost_eur", doc.get("total_estimated_cost_eur", 0))
+        ),
+        "chat_history": new_history,
+        "updated_at": now,
+    }
+    await db.itineraries.update_one({"itinerary_id": itinerary_id}, {"$set": updates})
+
+    fresh = await db.itineraries.find_one({"itinerary_id": itinerary_id}, {"_id": 0})
+    return fresh
 
 
 @api.get("/itineraries/{itinerary_id}", response_model=Itinerary)
@@ -1058,6 +1222,7 @@ class RoadTripGenerateIn(BaseModel):
     interests: List[str] = []
     departure_city: Optional[str] = None
     language: str = "en"
+    travel_dates: Optional[str] = None
 
 
 async def generate_roadtrip_with_gemini(payload: RoadTripGenerateIn) -> Dict[str, Any]:

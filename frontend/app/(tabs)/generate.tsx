@@ -37,6 +37,7 @@ export default function Generate() {
   const [destination, setDestination] = useState("");
   const [departureCity, setDepartureCity] = useState("");
   const [duration, setDuration] = useState("3");
+  const [travelDates, setTravelDates] = useState("");
   const [budget, setBudget] = useState("smart");
   const [interests, setInterests] = useState<string[]>(["food", "culture"]);
   const [loading, setLoading] = useState(false);
@@ -88,6 +89,7 @@ export default function Generate() {
           interests,
           departure_city: departureCity.trim() || undefined,
           language: lang,
+          travel_dates: travelDates.trim() || undefined,
         });
       } else {
         result = await api.generateRoadTrip({
@@ -99,6 +101,7 @@ export default function Generate() {
           interests,
           departure_city: departureCity.trim() || stops[0].city.trim(),
           language: lang,
+          travel_dates: travelDates.trim() || undefined,
         });
       }
       router.push({ pathname: "/itinerary/[id]", params: { id: result.itinerary_id } });
@@ -256,6 +259,23 @@ export default function Generate() {
                 placeholderTextColor={colors.onSurfaceTertiary}
                 style={styles.input}
                 autoCapitalize="words"
+              />
+            </View>
+          </View>
+
+          {/* Travel dates */}
+          <View style={styles.field}>
+            <Text style={styles.label}>{t("gen.field.dates")}</Text>
+            <View style={styles.inputWrap}>
+              <Ionicons name="calendar-clear-outline" size={18} color={colors.onSurfaceTertiary} />
+              <TextInput
+                testID="input-travel-dates"
+                value={travelDates}
+                onChangeText={setTravelDates}
+                placeholder={t("gen.ph.dates")}
+                placeholderTextColor={colors.onSurfaceTertiary}
+                style={styles.input}
+                autoCapitalize="sentences"
               />
             </View>
           </View>

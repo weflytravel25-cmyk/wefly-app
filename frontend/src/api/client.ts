@@ -84,6 +84,7 @@ export const api = {
     interests: string[];
     departure_city?: string;
     language?: string;
+    travel_dates?: string;
   }) => request<any>("/itineraries/generate", { method: "POST", body: JSON.stringify(payload) }, true),
   getItinerary: (id: string) => request<any>(`/itineraries/${id}`),
   listMine: () => request<{ itineraries: any[] }>("/itineraries/mine/list", { method: "GET" }, true),
@@ -102,7 +103,15 @@ export const api = {
     interests: string[];
     departure_city?: string;
     language?: string;
+    travel_dates?: string;
   }) => request<any>("/road-trips/generate", { method: "POST", body: JSON.stringify(payload) }, true),
+
+  // Refinement chat
+  refineItinerary: (id: string, message: string) =>
+    request<any>(`/itineraries/${id}/refine`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    }, true),
 
   // Community
   listCommunityTrips: () => request<{ trips: any[] }>("/community/trips", { method: "GET" }, true),

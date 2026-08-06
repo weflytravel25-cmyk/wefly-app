@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,9 @@ import {
   Pressable,
   ActivityIndicator,
   Linking,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -59,6 +62,10 @@ export default function ItineraryDetail() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [refineMessage, setRefineMessage] = useState("");
+  const [refining, setRefining] = useState(false);
+  const [refineError, setRefineError] = useState<string | null>(null);
+  const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -90,6 +97,25 @@ export default function ItineraryDetail() {
     }
   };
 
+  const submitRefine = async () => {
+    if (!itin || refining) return;
+    const msg = refineMessage.trim();
+    if (msg.length < 2) return;
+    setRefineError(null);
+    setRefining(true);
+    try {
+      const updated = await api.refineItinerary(itin.itinerary_id, msg);
+      setItin(updated);
+      setRefineMessage("");
+      // Scroll to top so user sees the updated summary/days
+      setTimeout(() => scrollRef.current?.scrollTo({ y: 0, animated: true }), 200);
+    } catch (e: any) {
+      setRefineError(e?.message || "AI update failed");
+    } finally {
+      setRefining(false);
+    }
+  };
+
   if (loading || !itin) {
     return (
       <View style={styles.loadingRoot}>
@@ -100,6 +126,7 @@ export default function ItineraryDetail() {
   }
 
   const essentials = itin.essentials || [];
+  const chatHistory = itin.chat_history || [];
 
   return (
     <View style={styles.root} testID="itinerary-detail">
@@ -127,7 +154,17 @@ export default function ItineraryDetail() {
         </Pressable>
       </SafeAreaView>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
+      >
+        <ScrollView
+          ref={scrollRef}
+          contentContainerStyle={styles.scroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
         <BoardingPassCard
           originCode={itin.origin_code}
           destinationCode={itin.destination_code}
@@ -261,8 +298,83 @@ export default function ItineraryDetail() {
           <Text style={styles.footerText}>{t("itin.footer")}</Text>
         </View>
 
-        <View style={{ height: 80 }} />
+        {chatHistory.length > 0 && (
+          <View style={styles.chatHistoryBlock}>
+            <Text style={styles.chatHistoryLabel}>
+              {t("itin.refine.title").toUpperCase()} · {chatHistory.length / 2}
+            </Text>
+            {chatHistory.map((m: any, i: number) => (
+              <View
+                key={i}
+                style={[
+                  styles.chatBubble,
+                  m.role === "user" ? styles.chatBubbleUser : styles.chatBubbleAi,
+                ]}
+              >
+                {m.role === "assistant" && (
+                  <Ionicons name="sparkles" size={12} color={colors.brandSecondary} style={{ marginRight: 6 }} />
+                )}
+                <Text style={[
+                  styles.chatBubbleText,
+                  m.role === "user" ? styles.chatBubbleTextUser : styles.chatBubbleTextAi,
+                ]}>
+                  {m.content}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        <View style={{ height: 100 }} />
       </ScrollView>
+
+        {/* Sticky AI refine bar */}
+        <View style={styles.refineBarWrap}>
+          {refineError && (
+            <View style={styles.refineErrorBox}>
+              <Ionicons name="warning-outline" size={12} color={colors.error} />
+              <Text style={styles.refineErrorText}>{refineError}</Text>
+            </View>
+          )}
+          <View style={styles.refineBar}>
+            <View style={styles.refineIcon}>
+              <Ionicons name="sparkles" size={16} color={colors.brandSecondary} />
+            </View>
+            <TextInput
+              value={refineMessage}
+              onChangeText={setRefineMessage}
+              placeholder={t("itin.refine.ph")}
+              placeholderTextColor={colors.onSurfaceTertiary}
+              style={styles.refineInput}
+              editable={!refining}
+              multiline
+              maxLength={500}
+              testID="refine-input"
+              onSubmitEditing={submitRefine}
+              blurOnSubmit
+            />
+            <Pressable
+              onPress={submitRefine}
+              disabled={refining || refineMessage.trim().length < 2}
+              style={({ pressed }) => [
+                styles.refineSendBtn,
+                (refining || refineMessage.trim().length < 2) && styles.refineSendBtnDisabled,
+                pressed && { opacity: 0.85 },
+              ]}
+              testID="refine-send"
+            >
+              {refining ? (
+                <ActivityIndicator size="small" color={colors.onBrandSecondary} />
+              ) : (
+                <Ionicons name="arrow-up" size={18} color={colors.onBrandSecondary} />
+              )}
+            </Pressable>
+          </View>
+          {refining && (
+            <Text style={styles.refineThinking}>{t("itin.refine.thinking")}</Text>
+          )}
+        </View>
+      </KeyboardAvoidingView>
     </View>
   );
 }
@@ -549,5 +661,121 @@ const styles = StyleSheet.create({
     color: colors.onSurfaceTertiary,
     letterSpacing: 1,
     textAlign: "center",
+  },
+
+  // Chat history
+  chatHistoryBlock: {
+    marginTop: spacing.xxl,
+    padding: spacing.md,
+    backgroundColor: colors.surfaceTertiary,
+    borderRadius: radius.lg,
+  },
+  chatHistoryLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    letterSpacing: 1.6,
+    color: colors.brandSecondary,
+    marginBottom: spacing.sm,
+  },
+  chatBubble: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    marginBottom: spacing.sm,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+  },
+  chatBubbleUser: {
+    backgroundColor: colors.brandPrimary,
+    alignSelf: "flex-end",
+    maxWidth: "88%",
+  },
+  chatBubbleAi: {
+    backgroundColor: colors.surfaceSecondary,
+    alignSelf: "flex-start",
+    maxWidth: "88%",
+    borderWidth: 1,
+    borderColor: colors.brandTertiary,
+  },
+  chatBubbleText: {
+    fontFamily: fonts.body,
+    fontSize: 13,
+    lineHeight: 18,
+    flexShrink: 1,
+  },
+  chatBubbleTextUser: { color: "#fff" },
+  chatBubbleTextAi: { color: colors.onSurface },
+
+  // Refine bar
+  refineBarWrap: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surfaceSecondary,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm,
+    paddingBottom: Platform.OS === "ios" ? 28 : spacing.md,
+  },
+  refineBar: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: spacing.sm,
+    backgroundColor: colors.surfaceTertiary,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  refineIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.brandPrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  refineInput: {
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: 14,
+    color: colors.onSurface,
+    minHeight: 32,
+    maxHeight: 100,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingHorizontal: 4,
+  },
+  refineSendBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.brandSecondary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  refineSendBtnDisabled: {
+    backgroundColor: colors.borderStrong,
+  },
+  refineThinking: {
+    fontFamily: fonts.mono,
+    fontSize: 10.5,
+    color: colors.brandSecondary,
+    marginTop: 6,
+    letterSpacing: 0.6,
+    textAlign: "center",
+  },
+  refineErrorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#FEF2F2",
+    borderRadius: radius.sm,
+    padding: 6,
+    marginBottom: 6,
+  },
+  refineErrorText: {
+    color: colors.error,
+    fontFamily: fonts.body,
+    fontSize: 12,
+    flex: 1,
   },
 });
