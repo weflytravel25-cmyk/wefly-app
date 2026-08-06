@@ -97,20 +97,21 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surfaceInverse },
   safe: { flex: 1, paddingHorizontal: spacing.xl, justifyContent: "space-between" },
   topBrand: {
-    alignItems: "flex-start",
-    marginTop: spacing.lg,
+    alignItems: "center",
+    marginTop: spacing.xl,
   },
   logo: {
-    width: 160,
-    height: 60,
-    marginBottom: 6,
+    width: 260,
+    height: 96,
+    marginBottom: spacing.sm,
   },
   brandSub: {
     color: colors.brandSecondary,
     fontFamily: fonts.mono,
-    fontSize: 12,
-    letterSpacing: 1.6,
+    fontSize: 13,
+    letterSpacing: 2,
     fontWeight: "600",
+    textAlign: "center",
   },
   hero: {},
   title: {
