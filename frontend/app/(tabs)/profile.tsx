@@ -1,27 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, Modal, Switch } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable, Modal, Switch, Alert } from "react-native";
 import { Image } from "expo-image";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { useCurrency, CURRENCIES, CurrencyCode } from "@/src/contexts/CurrencyContext";
 import { useI18n, LANGS, Lang } from "@/src/i18n";
 import { storage } from "@/src/utils/storage";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
-// Supported currencies
-const CURRENCIES: { code: string; label: string; symbol: string; flag: string }[] = [
-  { code: "EUR", label: "Euro", symbol: "€", flag: "🇪🇺" },
-  { code: "USD", label: "US Dollar", symbol: "$", flag: "🇺🇸" },
-  { code: "GBP", label: "British Pound", symbol: "£", flag: "🇬🇧" },
-  { code: "CHF", label: "Swiss Franc", symbol: "CHF", flag: "🇨🇭" },
-  { code: "JPY", label: "Japanese Yen", symbol: "¥", flag: "🇯🇵" },
-  { code: "CAD", label: "Canadian Dollar", symbol: "CA$", flag: "🇨🇦" },
-  { code: "AUD", label: "Australian Dollar", symbol: "A$", flag: "🇦🇺" },
-  { code: "SEK", label: "Swedish Krona", symbol: "kr", flag: "🇸🇪" },
-];
-
-const CURRENCY_KEY = "wefly_currency";
 const PRIVACY_KEY = "wefly_privacy";
 
 type PrivacyState = {
@@ -39,15 +27,16 @@ const DEFAULT_PRIVACY: PrivacyState = {
 export default function Profile() {
   const { user, logout } = useAuth();
   const { t, lang, setLang } = useI18n();
+  const { currency, setCurrency, info: currencyInfo } = useCurrency();
   const [stats, setStats] = useState({ trips: 0, countries: 0, generated: 0 });
 
   // UI state
   const [langOpen, setLangOpen] = useState(false);
   const [currencyOpen, setCurrencyOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Persisted preferences
-  const [currency, setCurrency] = useState<string>("EUR");
   const [privacy, setPrivacy] = useState<PrivacyState>(DEFAULT_PRIVACY);
   // In-modal draft for privacy (so cancel discards changes)
   const [privacyDraft, setPrivacyDraft] = useState<PrivacyState>(DEFAULT_PRIVACY);
@@ -67,8 +56,6 @@ export default function Profile() {
   // Load preferences on mount
   useEffect(() => {
     (async () => {
-      const cur = await storage.getItem<string>(CURRENCY_KEY, "");
-      if (cur && CURRENCIES.some((c) => c.code === cur)) setCurrency(cur);
       const pr = await storage.getItem<string>(PRIVACY_KEY, "");
       if (pr) {
         try {
@@ -83,18 +70,13 @@ export default function Profile() {
   }, [loadStats]);
 
   const currentLang = LANGS.find((l) => l.code === lang) || LANGS[0];
-  const currentCurrency = useMemo(
-    () => CURRENCIES.find((c) => c.code === currency) || CURRENCIES[0],
-    [currency]
-  );
   const privacyEnabledCount = useMemo(
     () => Object.values(privacy).filter(Boolean).length,
     [privacy]
   );
 
-  const applyCurrency = async (code: string) => {
+  const applyCurrency = (code: CurrencyCode) => {
     setCurrency(code);
-    await storage.setItem(CURRENCY_KEY, code);
     setCurrencyOpen(false);
   };
 
@@ -106,6 +88,39 @@ export default function Profile() {
     setPrivacy(privacyDraft);
     await storage.setItem(PRIVACY_KEY, JSON.stringify(privacyDraft));
     setPrivacyOpen(false);
+  };
+
+  const confirmDeleteAccount = () => {
+    Alert.alert(
+      t("profile.privacy.delete.confirm.title"),
+      t("profile.privacy.delete.confirm.msg"),
+      [
+        { text: t("profile.privacy.delete.cancel"), style: "cancel" },
+        {
+          text: t("profile.privacy.delete.confirm.cta"),
+          style: "destructive",
+          onPress: performDeleteAccount,
+        },
+      ],
+      { cancelable: true }
+    );
+  };
+
+  const performDeleteAccount = async () => {
+    setDeleting(true);
+    try {
+      await api.deleteAccount();
+      // Also wipe local preferences
+      await storage.removeItem(PRIVACY_KEY);
+      setPrivacyOpen(false);
+      // Auth logout flushes session + redirects to login
+      await logout();
+      Alert.alert(t("profile.privacy.delete.done"));
+    } catch (e: any) {
+      Alert.alert(t("profile.privacy.delete.failed"), e?.message || "Error");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -177,7 +192,7 @@ export default function Profile() {
             <Ionicons name="cash-outline" size={20} color={colors.onSurface} />
             <Text style={styles.rowText}>{t("profile.currency")}</Text>
             <Text style={styles.rowValue}>
-              {currentCurrency.flag} {currentCurrency.code}
+              {currencyInfo.flag} {currencyInfo.code}
             </Text>
             <Ionicons name="chevron-forward" size={16} color={colors.onSurfaceTertiary} />
           </Pressable>
@@ -336,6 +351,28 @@ export default function Profile() {
               <Ionicons name="checkmark" size={18} color="#fff" />
               <Text style={styles.saveBtnText}>{t("profile.privacy.save")}</Text>
             </Pressable>
+
+            {/* Danger zone: GDPR-compliant account deletion */}
+            <View style={styles.dangerZone}>
+              <Text style={styles.dangerLabel}>{t("profile.privacy.danger")}</Text>
+              <Pressable
+                onPress={confirmDeleteAccount}
+                disabled={deleting}
+                style={({ pressed }) => [
+                  styles.dangerBtn,
+                  pressed && !deleting && { opacity: 0.85 },
+                  deleting && { opacity: 0.5 },
+                ]}
+                testID="delete-account-btn"
+              >
+                <Ionicons name="trash-outline" size={16} color={colors.error} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.dangerBtnText}>{t("profile.privacy.delete")}</Text>
+                  <Text style={styles.dangerBtnSub}>{t("profile.privacy.delete.sub")}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={colors.error} />
+              </Pressable>
+            </View>
           </Pressable>
         </Pressable>
       </Modal>
@@ -618,5 +655,45 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
     letterSpacing: 0.4,
+  },
+
+  // Danger zone (delete account)
+  dangerZone: {
+    marginTop: spacing.xl,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  dangerLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    letterSpacing: 1.4,
+    color: colors.error,
+    fontWeight: "700",
+    marginBottom: spacing.sm,
+    textTransform: "uppercase",
+  },
+  dangerBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: "rgba(239, 68, 68, 0.35)",
+    backgroundColor: "rgba(239, 68, 68, 0.06)",
+  },
+  dangerBtnText: {
+    fontFamily: fonts.displayBold,
+    fontSize: 14,
+    color: colors.error,
+    fontWeight: "700",
+  },
+  dangerBtnSub: {
+    fontFamily: fonts.body,
+    fontSize: 11.5,
+    color: colors.error,
+    marginTop: 2,
+    opacity: 0.75,
   },
 });

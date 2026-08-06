@@ -7,10 +7,12 @@ import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
+import { useCurrency } from "@/src/contexts/CurrencyContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 export default function PackagesList() {
   const { t } = useI18n();
+  const { formatPrice } = useCurrency();
   const router = useRouter();
   const [packages, setPackages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,7 +52,7 @@ export default function PackagesList() {
                 />
                 <View style={styles.priceBadge}>
                   <Text style={styles.priceLabel}>FROM</Text>
-                  <Text style={styles.priceValue}>€{Math.round(p.price_eur_cents / 100)}</Text>
+                  <Text style={styles.priceValue}>{formatPrice(p.price_eur_cents / 100)}</Text>
                 </View>
                 <View style={styles.durationChip}>
                   <Ionicons name="calendar-outline" size={12} color="#fff" />

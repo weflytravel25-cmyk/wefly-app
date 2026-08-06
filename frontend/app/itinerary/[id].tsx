@@ -17,6 +17,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import BoardingPassCard from "@/src/components/BoardingPassCard";
 import { useI18n } from "@/src/i18n";
+import { useCurrency } from "@/src/contexts/CurrencyContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const CATEGORY_ICONS: Record<string, any> = {
@@ -58,6 +59,7 @@ export default function ItineraryDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { t } = useI18n();
+  const { formatPrice } = useCurrency();
   const [itin, setItin] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -272,7 +274,7 @@ export default function ItineraryDetail() {
                           <View />
                         )}
                         {act.estimated_cost_eur !== undefined && (
-                          <Text style={styles.actCost}>€{Math.round(act.estimated_cost_eur)}</Text>
+                          <Text style={styles.actCost}>{formatPrice(act.estimated_cost_eur)}</Text>
                         )}
                       </View>
 

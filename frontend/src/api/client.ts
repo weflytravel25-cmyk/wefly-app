@@ -71,6 +71,7 @@ export const api = {
     }),
   me: () => request<any>("/auth/me", { method: "GET" }, true),
   logout: () => request("/auth/logout", { method: "POST" }, true),
+  deleteAccount: () => request<{ ok: boolean }>("/auth/account", { method: "DELETE" }, true),
 
   // Explore
   trending: () => request<{ destinations: any[] }>("/explore/trending"),

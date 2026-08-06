@@ -13,12 +13,14 @@ import * as Linking from "expo-linking";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { useCurrency } from "@/src/contexts/CurrencyContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 export default function PackageDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t } = useI18n();
   const { user } = useAuth();
+  const { formatPrice } = useCurrency();
   const router = useRouter();
   const [pkg, setPkg] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -95,7 +97,7 @@ export default function PackageDetail() {
               </Pressable>
               <View style={styles.priceHero}>
                 <Text style={styles.priceHeroLabel}>FROM</Text>
-                <Text style={styles.priceHeroValue}>€{Math.round(pkg.price_eur_cents / 100)}</Text>
+                <Text style={styles.priceHeroValue}>{formatPrice(pkg.price_eur_cents / 100)}</Text>
               </View>
             </SafeAreaView>
 
@@ -185,7 +187,7 @@ export default function PackageDetail() {
                 <Text style={styles.ctaText}>
                   {checkoutOpen ? t("packages.checkout.cta") : t("packages.book.now")}
                 </Text>
-                <Text style={styles.ctaPrice}>€{Math.round(pkg.price_eur_cents / 100)}</Text>
+                <Text style={styles.ctaPrice}>{formatPrice(pkg.price_eur_cents / 100)}</Text>
               </>
             )}
           </Pressable>

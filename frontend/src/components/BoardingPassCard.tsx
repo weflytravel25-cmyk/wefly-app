@@ -1,5 +1,6 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
+import { useCurrency } from "@/src/contexts/CurrencyContext";
 import { colors, spacing, radius, fonts, shadows } from "../theme/tokens";
 
 type Props = {
@@ -21,6 +22,7 @@ export default function BoardingPassCard({
   totalCost,
   flightNumber = "WF-001",
 }: Props) {
+  const { formatPrice } = useCurrency();
   return (
     <View style={styles.card} testID="boarding-pass-card">
       {/* Top row: WeFly brand */}
@@ -65,7 +67,7 @@ export default function BoardingPassCard({
         </View>
         <View style={styles.metaCell}>
           <Text style={styles.metaLabel}>EST. COST</Text>
-          <Text style={styles.metaValue}>{totalCost ? `€${Math.round(totalCost)}` : "—"}</Text>
+          <Text style={styles.metaValue}>{totalCost ? formatPrice(totalCost) : "—"}</Text>
         </View>
       </View>
 

@@ -5,11 +5,13 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
+import { useCurrency } from "@/src/contexts/CurrencyContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 export default function BookingStatus() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t } = useI18n();
+  const { formatPrice } = useCurrency();
   const router = useRouter();
   const [booking, setBooking] = useState<any>(null);
   const [status, setStatus] = useState<"pending" | "paid" | "failed">("pending");
@@ -66,7 +68,7 @@ export default function BookingStatus() {
             <Text style={styles.pkg}>{booking.package_title}</Text>
           )}
           {booking?.amount_eur_cents !== undefined && (
-            <Text style={styles.amount}>€{Math.round(booking.amount_eur_cents / 100)}</Text>
+            <Text style={styles.amount}>{formatPrice(booking.amount_eur_cents / 100)}</Text>
           )}
           {booking?.billing_email && (
             <Text style={styles.email}>{booking.billing_email}</Text>

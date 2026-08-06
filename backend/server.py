@@ -226,6 +226,55 @@ async def auth_logout(authorization: Optional[str] = Header(None)):
     return {"ok": True}
 
 
+@api.delete("/auth/account")
+async def delete_account(user=Depends(get_current_user)):
+    """Full user erasure — GDPR "right to be forgotten".
+
+    Removes:
+      • the user document
+      • all sessions (invalidates the current token)
+      • their itineraries
+      • their community-trip participation + created trips + chat messages
+      • their flight watches
+      • their bookings (kept anonymized for financial-audit reasons)
+    """
+    uid = user["user_id"]
+
+    # 1. Wipe sessions (this invalidates the token used to call this endpoint)
+    await db.user_sessions.delete_many({"user_id": uid})
+
+    # 2. Delete generated itineraries
+    await db.itineraries.delete_many({"user_id": uid})
+
+    # 3. Community: remove participation from all trips
+    await db.community_trips.update_many(
+        {"participants.user_id": uid},
+        {"$pull": {"participants": {"user_id": uid}}},
+    )
+    # Delete trips they created
+    await db.community_trips.delete_many({"creator_user_id": uid})
+    # Delete their chat messages
+    await db.community_messages.delete_many({"user_id": uid})
+
+    # 4. Flight watches
+    await db.flight_watches.delete_many({"user_id": uid})
+
+    # 5. Anonymize bookings (keep records for accounting but strip PII)
+    await db.bookings.update_many(
+        {"user_id": uid},
+        {"$set": {
+            "user_id": None,
+            "billing_email": "deleted@wefly.local",
+            "deleted_at": datetime.now(timezone.utc),
+        }},
+    )
+
+    # 6. Finally delete the user document
+    await db.users.delete_one({"user_id": uid})
+
+    return {"ok": True, "deleted_user_id": uid}
+
+
 # ------------------------------------------------------------------
 # Explore feed (curated trending destinations + partner deals)
 # ------------------------------------------------------------------

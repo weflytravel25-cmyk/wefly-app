@@ -2,6 +2,7 @@ import React from "react";
 import { View, Text, StyleSheet, Pressable } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
+import { useCurrency } from "@/src/contexts/CurrencyContext";
 import { colors, spacing, radius, fonts, shadows } from "../theme/tokens";
 
 type Props = {
@@ -27,6 +28,7 @@ export default function DestinationCard({
   onPress,
   testID,
 }: Props) {
+  const { formatPrice } = useCurrency();
   return (
     <Pressable
       onPress={onPress}
@@ -54,7 +56,7 @@ export default function DestinationCard({
           <Text style={styles.country}>{country.toUpperCase()}</Text>
           <View style={styles.priceChip}>
             <Text style={styles.priceLabel}>FROM</Text>
-            <Text style={styles.price}>€{avgPrice}</Text>
+            <Text style={styles.price}>{formatPrice(avgPrice)}</Text>
           </View>
         </View>
       </View>

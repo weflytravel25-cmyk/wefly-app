@@ -18,6 +18,7 @@ import PartnerDealCard from "@/src/components/PartnerDealCard";
 import { api } from "@/src/api/client";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useI18n } from "@/src/i18n";
+import { useCurrency } from "@/src/contexts/CurrencyContext";
 import { colors, spacing, fonts, radius, shadows } from "@/src/theme/tokens";
 
 export default function Explore() {
@@ -28,6 +29,7 @@ export default function Explore() {
   const [refreshing, setRefreshing] = useState(false);
   const { user } = useAuth();
   const { t } = useI18n();
+  const { formatPrice } = useCurrency();
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -139,7 +141,7 @@ export default function Explore() {
                   />
                   <View style={styles.pkgPrice}>
                     <Text style={styles.pkgPriceLabel}>FROM</Text>
-                    <Text style={styles.pkgPriceValue}>€{Math.round(p.price_eur_cents / 100)}</Text>
+                    <Text style={styles.pkgPriceValue}>{formatPrice(p.price_eur_cents / 100)}</Text>
                   </View>
                   <View style={styles.pkgFooter}>
                     <Text style={styles.pkgDur}>{p.duration_days}D · {p.spots_available} spots</Text>
