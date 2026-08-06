@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   View, Text, StyleSheet, ScrollView, Pressable, TextInput,
   ActivityIndicator, KeyboardAvoidingView, Platform, Linking,
@@ -10,6 +10,9 @@ import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
+import { DateRangePicker } from "@/src/components/DateRangePicker";
+
+type TripType = "one_way" | "round_trip";
 
 const ACTION_STYLES: Record<string, { bg: string; text: string; icon: any }> = {
   BUY_NOW: { bg: "#10B981", text: "#062E1A", icon: "flash" },
@@ -23,6 +26,19 @@ const TREND_STYLES: Record<string, { color: string; icon: any }> = {
   stable: { color: "#64748B", icon: "remove" },
 };
 
+function fmtDate(iso: string, lang: string): string {
+  try {
+    const [y, m, d] = iso.split("-").map(Number);
+    const dt = new Date(y, m - 1, d);
+    return dt.toLocaleDateString(
+      { it: "it-IT", en: "en-GB", es: "es-ES", fr: "fr-FR", de: "de-DE" }[lang] || "en-GB",
+      { day: "numeric", month: "short", year: "numeric" }
+    );
+  } catch {
+    return iso;
+  }
+}
+
 export default function Flights() {
   const router = useRouter();
   const { t, lang } = useI18n();
@@ -30,7 +46,11 @@ export default function Flights() {
 
   const [origin, setOrigin] = useState("");
   const [destination, setDestination] = useState("");
-  const [month, setMonth] = useState("");
+  const [tripType, setTripType] = useState<TripType>("round_trip");
+  const [departureDate, setDepartureDate] = useState<string | null>(null);
+  const [returnDate, setReturnDate] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<any>(null);
@@ -39,7 +59,8 @@ export default function Flights() {
   const canSubmit =
     origin.trim().length >= 2 &&
     destination.trim().length >= 2 &&
-    month.trim().length >= 3 &&
+    !!departureDate &&
+    (tripType === "one_way" || !!returnDate) &&
     !loading;
 
   const submit = useCallback(async () => {
@@ -50,7 +71,9 @@ export default function Flights() {
       const r = await api.monitorFlight({
         origin_city: origin.trim(),
         destination_city: destination.trim(),
-        travel_month: month.trim(),
+        trip_type: tripType,
+        departure_date: departureDate || undefined,
+        return_date: tripType === "round_trip" ? returnDate || undefined : undefined,
         language: lang,
       });
       setData(r);
@@ -59,7 +82,7 @@ export default function Flights() {
     } finally {
       setLoading(false);
     }
-  }, [origin, destination, month, lang]);
+  }, [origin, destination, tripType, departureDate, returnDate, lang]);
 
   const openGoogleFlights = () => {
     const url = data?.google_flights_url || data?.skyscanner_url;
@@ -72,12 +95,24 @@ export default function Flights() {
       await api.addFlightWatch({
         origin_city: data.origin_city,
         destination_city: data.destination_city,
-        travel_month: data.travel_month,
+        trip_type: data.trip_type,
+        departure_date: data.departure_date || undefined,
+        return_date: data.return_date || undefined,
         target_price_eur: data.lowest_price_eur,
       });
       setWatchAdded(true);
     } catch {}
   }, [data, user]);
+
+  const datesLabel = useMemo(() => {
+    if (!departureDate)
+      return tripType === "one_way"
+        ? t("flights.form.dates.pick.oneway")
+        : t("flights.form.dates.pick");
+    if (tripType === "one_way") return fmtDate(departureDate, lang);
+    if (!returnDate) return `${fmtDate(departureDate, lang)} → …`;
+    return `${fmtDate(departureDate, lang)} → ${fmtDate(returnDate, lang)}`;
+  }, [departureDate, returnDate, tripType, lang, t]);
 
   return (
     <View style={styles.root} testID="flights-screen">
@@ -106,7 +141,44 @@ export default function Flights() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Form */}
+          {/* Trip type toggle */}
+          <View style={styles.toggleRow} testID="trip-type-toggle">
+            <Pressable
+              onPress={() => {
+                setTripType("round_trip");
+              }}
+              style={[styles.toggleBtn, tripType === "round_trip" && styles.toggleBtnActive]}
+              testID="trip-type-round"
+            >
+              <Ionicons
+                name="swap-horizontal"
+                size={14}
+                color={tripType === "round_trip" ? "#fff" : colors.onSurfaceTertiary}
+              />
+              <Text style={[styles.toggleText, tripType === "round_trip" && styles.toggleTextActive]}>
+                {t("flights.form.trip.round")}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setTripType("one_way");
+                setReturnDate(null);
+              }}
+              style={[styles.toggleBtn, tripType === "one_way" && styles.toggleBtnActive]}
+              testID="trip-type-oneway"
+            >
+              <Ionicons
+                name="arrow-forward"
+                size={14}
+                color={tripType === "one_way" ? "#fff" : colors.onSurfaceTertiary}
+              />
+              <Text style={[styles.toggleText, tripType === "one_way" && styles.toggleTextActive]}>
+                {t("flights.form.trip.oneway")}
+              </Text>
+            </Pressable>
+          </View>
+
+          {/* Origin */}
           <View style={styles.field}>
             <Text style={styles.label}>{t("flights.form.origin")}</Text>
             <View style={styles.inputWrap}>
@@ -123,6 +195,7 @@ export default function Flights() {
             </View>
           </View>
 
+          {/* Destination */}
           <View style={styles.field}>
             <Text style={styles.label}>{t("flights.form.destination")}</Text>
             <View style={styles.inputWrap}>
@@ -139,20 +212,35 @@ export default function Flights() {
             </View>
           </View>
 
+          {/* Date picker trigger */}
           <View style={styles.field}>
-            <Text style={styles.label}>{t("flights.form.month")}</Text>
-            <View style={styles.inputWrap}>
-              <Ionicons name="calendar-clear-outline" size={16} color={colors.onSurfaceTertiary} />
-              <TextInput
-                testID="input-month"
-                value={month}
-                onChangeText={setMonth}
-                placeholder={t("flights.form.month.ph")}
-                placeholderTextColor={colors.onSurfaceTertiary}
-                style={styles.input}
-                autoCapitalize="sentences"
-              />
-            </View>
+            <Text style={styles.label}>{t("flights.form.dates")}</Text>
+            <Pressable
+              onPress={() => setPickerOpen(true)}
+              style={styles.datePicker}
+              testID="date-picker-open"
+            >
+              <View style={styles.datePickerLeft}>
+                <Ionicons name="calendar" size={18} color={colors.brandPrimary} />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.datePickerText,
+                      !departureDate && { color: colors.onSurfaceTertiary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {datesLabel}
+                  </Text>
+                  {tripType === "round_trip" && departureDate && returnDate ? (
+                    <Text style={styles.datePickerSub}>
+                      {t("flights.duration", { n: Math.max(1, daysDiff(departureDate, returnDate)) })}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.onSurfaceTertiary} />
+            </Pressable>
           </View>
 
           <Pressable
@@ -185,7 +273,7 @@ export default function Flights() {
           {/* Result */}
           {data && !loading && (
             <View style={styles.result}>
-              {/* Route pill */}
+              {/* Route + trip meta */}
               <View style={styles.routePill}>
                 <Text style={styles.routeCode}>{data.origin_code}</Text>
                 <View style={styles.routeDivider}>
@@ -194,6 +282,37 @@ export default function Flights() {
                   <View style={styles.routeDots} />
                 </View>
                 <Text style={styles.routeCode}>{data.destination_code}</Text>
+              </View>
+
+              {/* Trip meta row */}
+              <View style={styles.metaRow}>
+                {data.departure_date ? (
+                  <View style={styles.metaChip}>
+                    <Ionicons name="calendar-outline" size={12} color={colors.brandPrimary} />
+                    <Text style={styles.metaChipText}>
+                      {fmtDate(data.departure_date, lang)}
+                      {data.return_date ? ` → ${fmtDate(data.return_date, lang)}` : ""}
+                    </Text>
+                  </View>
+                ) : null}
+                {typeof data.days_until_departure === "number" && data.days_until_departure >= 0 ? (
+                  <View style={styles.metaChip}>
+                    <Ionicons name="time-outline" size={12} color={colors.brandPrimary} />
+                    <Text style={styles.metaChipText}>
+                      {data.days_until_departure === 0
+                        ? t("flights.days.until.today")
+                        : t("flights.days.until", { n: data.days_until_departure })}
+                    </Text>
+                  </View>
+                ) : null}
+                {data.duration_days ? (
+                  <View style={styles.metaChip}>
+                    <Ionicons name="moon-outline" size={12} color={colors.brandPrimary} />
+                    <Text style={styles.metaChipText}>
+                      {t("flights.duration", { n: data.duration_days })}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
               {/* Recommendation card */}
@@ -231,17 +350,37 @@ export default function Flights() {
                         ))}
                       </View>
                     )}
-                    {rec.best_day_hint ? (
-                      <View style={styles.hintRow}>
-                        <Ionicons name="bulb-outline" size={12} color={st.text} />
-                        <Text style={[styles.hintText, { color: st.text }]}>
-                          {t("flights.result.best.day")}: {rec.best_day_hint}
-                        </Text>
-                      </View>
-                    ) : null}
                   </View>
                 );
               })()}
+
+              {/* Advice cards */}
+              {(data.recommendation?.best_day_of_week || data.recommendation?.best_booking_window) ? (
+                <View style={styles.adviceGrid}>
+                  {data.recommendation?.best_day_of_week ? (
+                    <View style={styles.adviceCard}>
+                      <View style={styles.adviceIconWrap}>
+                        <Ionicons name="airplane" size={14} color={colors.onBrandSecondary} style={{ transform: [{ rotate: "45deg" }] }} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.adviceLabel}>{t("flights.result.dow")}</Text>
+                        <Text style={styles.adviceText}>{data.recommendation.best_day_of_week}</Text>
+                      </View>
+                    </View>
+                  ) : null}
+                  {data.recommendation?.best_booking_window ? (
+                    <View style={styles.adviceCard}>
+                      <View style={styles.adviceIconWrap}>
+                        <Ionicons name="hourglass-outline" size={14} color={colors.onBrandSecondary} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.adviceLabel}>{t("flights.result.window")}</Text>
+                        <Text style={styles.adviceText}>{data.recommendation.best_booking_window}</Text>
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
 
               {/* Price cards */}
               <View style={styles.priceRow}>
@@ -250,15 +389,18 @@ export default function Flights() {
                     {t("flights.result.current").toUpperCase()}
                   </Text>
                   <Text style={styles.priceValueInverse}>€{Math.round(data.current_price_eur)}</Text>
+                  <Text style={styles.priceCaption}>
+                    {t("flights.result.avg")}: €{Math.round(data.average_price_eur)}
+                  </Text>
                 </View>
                 <View style={{ flex: 1, gap: spacing.sm }}>
                   <View style={styles.priceMini}>
                     <Text style={styles.priceMiniLabel}>{t("flights.result.low")}</Text>
-                    <Text style={styles.priceMiniValue}>€{Math.round(data.lowest_price_eur)}</Text>
+                    <Text style={[styles.priceMiniValue, { color: "#10B981" }]}>€{Math.round(data.lowest_price_eur)}</Text>
                   </View>
                   <View style={styles.priceMini}>
                     <Text style={styles.priceMiniLabel}>{t("flights.result.high")}</Text>
-                    <Text style={styles.priceMiniValue}>€{Math.round(data.highest_price_eur)}</Text>
+                    <Text style={[styles.priceMiniValue, { color: "#EF4444" }]}>€{Math.round(data.highest_price_eur)}</Text>
                   </View>
                 </View>
               </View>
@@ -320,8 +462,30 @@ export default function Flights() {
           <View style={{ height: 80 }} />
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Calendar modal */}
+      <DateRangePicker
+        visible={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        mode={tripType === "one_way" ? "single" : "range"}
+        initialStart={departureDate || undefined}
+        initialEnd={returnDate || undefined}
+        onConfirm={(start, end) => {
+          setDepartureDate(start);
+          setReturnDate(end || null);
+          setPickerOpen(false);
+        }}
+      />
     </View>
   );
+}
+
+function daysDiff(a: string, b: string): number {
+  const [ya, ma, da] = a.split("-").map(Number);
+  const [yb, mb, db] = b.split("-").map(Number);
+  const A = new Date(ya, ma - 1, da).getTime();
+  const B = new Date(yb, mb - 1, db).getTime();
+  return Math.round((B - A) / (1000 * 60 * 60 * 24));
 }
 
 // Simple bar chart component
@@ -432,6 +596,41 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   scroll: { padding: spacing.xl },
+
+  // Trip type toggle
+  toggleRow: {
+    flexDirection: "row",
+    gap: 4,
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.pill,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: spacing.lg,
+  },
+  toggleBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    height: 40,
+    borderRadius: radius.pill,
+  },
+  toggleBtnActive: {
+    backgroundColor: colors.brandPrimary,
+  },
+  toggleText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 13,
+    color: colors.onSurfaceTertiary,
+    fontWeight: "700",
+    letterSpacing: 0.2,
+  },
+  toggleTextActive: {
+    color: "#fff",
+  },
+
   field: { marginBottom: spacing.md },
   label: {
     fontFamily: fonts.bodyBold,
@@ -458,6 +657,40 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: colors.onSurface,
   },
+
+  // Date picker button
+  datePicker: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+    minHeight: 60,
+  },
+  datePickerLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    flex: 1,
+  },
+  datePickerText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 15,
+    color: colors.onSurface,
+    fontWeight: "700",
+  },
+  datePickerSub: {
+    fontFamily: fonts.body,
+    fontSize: 12,
+    color: colors.onSurfaceTertiary,
+    marginTop: 2,
+  },
+
   cta: {
     flexDirection: "row",
     alignItems: "center",
@@ -516,6 +749,30 @@ const styles = StyleSheet.create({
     backgroundColor: colors.borderStrong,
   },
 
+  metaRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    justifyContent: "center",
+    marginBottom: spacing.sm,
+  },
+  metaChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandTertiary,
+  },
+  metaChipText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    fontWeight: "700",
+    color: colors.onBrandTertiary,
+    letterSpacing: 0.2,
+  },
+
   recCard: {
     borderRadius: radius.lg,
     padding: spacing.lg,
@@ -561,7 +818,7 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     marginBottom: spacing.md,
   },
-  recReasons: { gap: 6, marginBottom: spacing.sm },
+  recReasons: { gap: 6 },
   reasonRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   reasonDot: {
     width: 4,
@@ -575,21 +832,47 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     lineHeight: 19,
   },
-  hintRow: {
+
+  // Advice cards
+  adviceGrid: {
     flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginTop: spacing.sm,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(255,255,255,0.2)",
-    borderStyle: "dashed",
+    gap: spacing.sm,
+    flexWrap: "wrap",
   },
-  hintText: {
-    fontFamily: fonts.bodyBold,
-    fontSize: 12,
+  adviceCard: {
+    flexBasis: "48%",
+    flexGrow: 1,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+    backgroundColor: colors.brandTertiary,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: "rgba(15, 61, 30, 0.12)",
+  },
+  adviceIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.brandSecondary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  adviceLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 9,
+    letterSpacing: 1.2,
+    color: colors.brandPrimary,
     fontWeight: "700",
-    flex: 1,
+    marginBottom: 2,
+  },
+  adviceText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 13,
+    color: colors.onSurface,
+    fontWeight: "700",
+    lineHeight: 17,
   },
 
   priceRow: { flexDirection: "row", gap: spacing.sm },
@@ -615,6 +898,12 @@ const styles = StyleSheet.create({
     fontSize: 40,
     fontWeight: "800",
     letterSpacing: -1,
+  },
+  priceCaption: {
+    color: "rgba(255,255,255,0.55)",
+    fontFamily: fonts.body,
+    fontSize: 11,
+    marginTop: 4,
   },
   priceMini: {
     flex: 1,

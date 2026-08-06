@@ -117,13 +117,19 @@ export const api = {
   monitorFlight: (payload: {
     origin_city: string;
     destination_city: string;
-    travel_month: string;
+    departure_date?: string;
+    return_date?: string;
+    trip_type?: "one_way" | "round_trip";
+    travel_month?: string;
     language?: string;
   }) => request<any>("/flights/monitor", { method: "POST", body: JSON.stringify(payload) }),
   addFlightWatch: (payload: {
     origin_city: string;
     destination_city: string;
-    travel_month: string;
+    departure_date?: string;
+    return_date?: string;
+    trip_type?: "one_way" | "round_trip";
+    travel_month?: string;
     target_price_eur?: number;
   }) => request<{ watch_id: string }>("/flights/watchlist", { method: "POST", body: JSON.stringify(payload) }, true),
   listFlightWatches: () =>

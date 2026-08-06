@@ -3,7 +3,7 @@ import re
 import json
 import uuid
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, date
 from pathlib import Path
 from typing import List, Optional, Any, Dict
 from urllib.parse import urlencode, quote_plus, urlparse, quote
@@ -610,21 +610,31 @@ def url_skyscanner(destination: str, campaign: str) -> str:
     return with_utm(base, campaign, "flight")
 
 
-def url_google_flights(origin: str, destination: str, travel_month: str, campaign: str) -> str:
+def url_google_flights(
+    origin: str,
+    destination: str,
+    campaign: str,
+    departure_date: Optional[str] = None,
+    return_date: Optional[str] = None,
+    travel_month: Optional[str] = None,
+) -> str:
     """Deep-link into Google Flights search. No affiliate program — pure UTM tracking.
 
     Google Flights accepts a natural-language `q` parameter and localizes results
     from the visitor's browser locale (hl not required)."""
     origin_s = (origin or "").strip()
     dest_s = (destination or "").strip()
-    month_s = (travel_month or "").strip()
     parts: List[str] = ["Flights"]
     if origin_s:
         parts.append(f"from {origin_s}")
     if dest_s:
         parts.append(f"to {dest_s}")
-    if month_s:
-        parts.append(f"in {month_s}")
+    if departure_date:
+        parts.append(f"on {departure_date}")
+        if return_date:
+            parts.append(f"returning {return_date}")
+    elif (travel_month or "").strip():
+        parts.append(f"in {travel_month.strip()}")
     query = " ".join(parts) if parts else f"Flights to {dest_s or 'destination'}"
     base = f"https://www.google.com/travel/flights?q={quote_plus(query)}&curr=EUR"
     return with_utm(base, campaign, "google-flights")
@@ -1888,7 +1898,12 @@ async def list_my_bookings(user=Depends(get_current_user)):
 class FlightMonitorIn(BaseModel):
     origin_city: str = Field(min_length=2, max_length=60)
     destination_city: str = Field(min_length=2, max_length=60)
-    travel_month: str = Field(min_length=3, max_length=20)  # e.g. "June 2026"
+    # New precise-date fields
+    departure_date: Optional[str] = None  # YYYY-MM-DD
+    return_date: Optional[str] = None     # YYYY-MM-DD (only for round-trip)
+    trip_type: str = "round_trip"         # "one_way" | "round_trip"
+    # Legacy fallback (still accepted): travel_month like "June 2026"
+    travel_month: Optional[str] = None
     language: str = "en"
 
 
@@ -1907,11 +1922,16 @@ _ROUTE_BASE_PRICES: Dict[str, int] = {
 }
 
 
-_SEASON_MULT = {
-    "january": 0.75, "february": 0.75, "march": 0.85, "april": 0.95,
-    "may": 1.05, "june": 1.25, "july": 1.45, "august": 1.5,
-    "september": 1.05, "october": 0.9, "november": 0.8, "december": 1.35,
-}
+# Month index -> multiplier (0 = January)
+_MONTH_MULT = [
+    0.75, 0.75, 0.85, 0.95, 1.05, 1.25,
+    1.45, 1.50, 1.05, 0.90, 0.80, 1.35,
+]
+
+# Departure weekday multiplier (Mon=0 .. Sun=6). Fri/Sun are pricier, Tue/Wed cheaper.
+_DEP_WEEKDAY_MULT = [0.97, 0.92, 0.93, 1.02, 1.12, 1.05, 1.10]
+# Return weekday multiplier — Sunday returns are most expensive
+_RET_WEEKDAY_MULT = [1.00, 0.95, 0.96, 1.02, 1.08, 1.02, 1.15]
 
 
 def _slugify_route(a: str, b: str) -> str:
@@ -1929,36 +1949,142 @@ def _base_price(origin: str, destination: str) -> int:
     return 175
 
 
-def _season_multiplier(month_str: str) -> float:
-    m = month_str.lower()
-    for k, v in _SEASON_MULT.items():
+_LEGACY_SEASON_MULT = {
+    "january": 0.75, "february": 0.75, "march": 0.85, "april": 0.95,
+    "may": 1.05, "june": 1.25, "july": 1.45, "august": 1.5,
+    "september": 1.05, "october": 0.9, "november": 0.8, "december": 1.35,
+}
+
+
+def _season_multiplier_from_month_str(month_str: str) -> float:
+    m = (month_str or "").lower()
+    for k, v in _LEGACY_SEASON_MULT.items():
         if k in m:
             return v
     return 1.0
 
 
-def build_price_history(origin: str, destination: str, travel_month: str) -> Dict[str, Any]:
-    """Deterministic pseudo-random price history — same route+month yields identical data."""
-    import random
-    base = _base_price(origin, destination)
-    seasonal = _season_multiplier(travel_month)
-    center = base * seasonal
+def _parse_iso(d: Optional[str]) -> Optional[date]:
+    if not d:
+        return None
+    try:
+        return date.fromisoformat(d.strip())
+    except Exception:
+        return None
 
-    seed_str = f"{origin.lower()}|{destination.lower()}|{travel_month.lower()}"
+
+def _days_until(target: date) -> int:
+    today = date.today()
+    return (target - today).days
+
+
+def _advance_purchase_multiplier(days_until_departure: int) -> float:
+    """Prices are cheapest in the ~4-8 weeks window before departure, spike close to departure,
+    and are slightly elevated far in advance."""
+    d = days_until_departure
+    if d <= 0:
+        return 1.60           # departure day / past — spot price is very high
+    if d <= 3:
+        return 1.45           # last-minute
+    if d <= 7:
+        return 1.28
+    if d <= 14:
+        return 1.15
+    if d <= 28:
+        return 1.03
+    if d <= 56:
+        return 0.94           # sweet spot 4-8 weeks
+    if d <= 90:
+        return 0.98
+    if d <= 180:
+        return 1.05
+    return 1.10               # very far → still slightly elevated (award seats gone)
+
+
+def build_price_history(
+    origin: str,
+    destination: str,
+    departure_date: Optional[date],
+    return_date: Optional[date],
+    trip_type: str,
+    fallback_month: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Deterministic pseudo-random 30-day price history for THIS specific date pair.
+
+    The chart shows how the price for the SAME departure/return dates has evolved
+    over the past 30 days (i.e. at different days-until-departure values).
+    """
+    import random
+    from math import sin, pi, cos
+
+    base = _base_price(origin, destination)
+
+    # Seasonality: use departure month if provided, otherwise fallback text.
+    if departure_date is not None:
+        month_mult = _MONTH_MULT[departure_date.month - 1]
+    else:
+        month_mult = _season_multiplier_from_month_str(fallback_month or "")
+
+    # Weekday multipliers (departure + return combo for round-trip)
+    weekday_mult = 1.0
+    if departure_date is not None:
+        weekday_mult *= _DEP_WEEKDAY_MULT[departure_date.weekday()]
+    if trip_type == "round_trip" and return_date is not None:
+        weekday_mult *= _RET_WEEKDAY_MULT[return_date.weekday()]
+        # normalize the double multiplication slightly
+        weekday_mult = weekday_mult ** 0.5 * 1.0
+    # If one-way, apply a discount relative to round-trip base
+    trip_type_mult = 0.62 if trip_type == "one_way" else 1.0
+
+    # Duration factor for round-trip: very short (<3d) or very long (>21d) are pricier.
+    duration_mult = 1.0
+    duration_days: Optional[int] = None
+    if trip_type == "round_trip" and departure_date and return_date:
+        duration_days = max(1, (return_date - departure_date).days)
+        if duration_days <= 2:
+            duration_mult = 1.10
+        elif duration_days <= 4:
+            duration_mult = 1.02
+        elif duration_days <= 7:
+            duration_mult = 0.97
+        elif duration_days <= 14:
+            duration_mult = 1.00
+        elif duration_days <= 21:
+            duration_mult = 1.04
+        else:
+            duration_mult = 1.12
+
+    # Deterministic seed for this specific query
+    seed_str = "|".join([
+        origin.lower(), destination.lower(),
+        (departure_date.isoformat() if departure_date else fallback_month or ""),
+        (return_date.isoformat() if return_date else ""),
+        trip_type,
+    ])
     seed = sum(ord(c) * (i + 1) for i, c in enumerate(seed_str))
     rng = random.Random(seed)
 
+    # Compute days_until_departure (positive = future, 0 = today)
+    dtd_now = _days_until(departure_date) if departure_date else 45
+
     days = 30
     history: List[Dict[str, Any]] = []
-    from math import sin, pi
+
     for i in range(days):
-        # Sinusoidal + noise + slight downward trend as departure approaches (booking window)
-        wave = sin((i / days) * 2 * pi) * 0.10
-        noise = (rng.random() - 0.5) * 0.14
-        trend = -0.03 * (i / days)  # small drop as we approach
-        price = center * (1 + wave + noise + trend)
+        offset = -(days - 1 - i)  # -29..0 (i.e. 29 days ago .. today)
+        # At day `offset` in the past, days-until-departure was: dtd_now - offset
+        dtd_at_that_time = dtd_now - offset
+        # Base center price:
+        center_route = base * month_mult * weekday_mult * duration_mult * trip_type_mult
+        # Advance-purchase curve
+        ap_mult = _advance_purchase_multiplier(dtd_at_that_time)
+        # Small sinusoidal + noise around this centered price
+        wave = sin((i / days) * 2 * pi) * 0.06
+        noise = (rng.random() - 0.5) * 0.10
+        price = center_route * ap_mult * (1 + wave + noise)
         history.append({
-            "day_offset": -(days - 1 - i),  # -29 .. 0
+            "day_offset": offset,
+            "days_until_departure": max(0, dtd_at_that_time),
             "price_eur": round(price, 2),
         })
 
@@ -1978,15 +2104,33 @@ def build_price_history(origin: str, destination: str, travel_month: str) -> Dic
     else:
         trend_dir = "stable"
 
-    # Simple heuristic recommendation (Gemini will refine reasoning)
-    if current_price <= lowest * 1.05 and trend_dir != "rising":
+    # Sweet-spot heuristic informed by dtd_now:
+    # - Departure is imminent (<7d): almost always BUY_NOW
+    # - Sweet spot 21-56d + price near/below average and not rising → BUY_NOW
+    # - Very far (>90d) + not clearly cheap → WAIT
+    # - Otherwise MONITOR
+    if dtd_now <= 3:
         rec_action = "BUY_NOW"
-    elif trend_dir == "falling":
+    elif dtd_now <= 7 and trend_dir != "falling":
+        rec_action = "BUY_NOW"
+    elif current_price <= lowest * 1.05 and trend_dir != "rising":
+        rec_action = "BUY_NOW"
+    elif dtd_now >= 90 and current_price >= avg:
+        rec_action = "WAIT"
+    elif trend_dir == "falling" and dtd_now > 14:
         rec_action = "WAIT"
     elif trend_dir == "rising" and current_price >= avg:
         rec_action = "BUY_NOW"
     else:
         rec_action = "WATCH"
+
+    # Best weekday to fly out (cheapest DEP weekday × cheapest RET weekday if round-trip)
+    dep_idx_sorted = sorted(range(7), key=lambda i: _DEP_WEEKDAY_MULT[i])
+    best_dep_weekday = dep_idx_sorted[0]
+    best_ret_weekday: Optional[int] = None
+    if trip_type == "round_trip":
+        ret_idx_sorted = sorted(range(7), key=lambda i: _RET_WEEKDAY_MULT[i])
+        best_ret_weekday = ret_idx_sorted[0]
 
     return {
         "history": history,
@@ -1997,40 +2141,71 @@ def build_price_history(origin: str, destination: str, travel_month: str) -> Dic
         "week_change_pct": round(change_pct, 1),
         "trend": trend_dir,
         "recommendation_heuristic": rec_action,
+        "days_until_departure": dtd_now,
+        "duration_days": duration_days,
+        "best_dep_weekday": best_dep_weekday,
+        "best_ret_weekday": best_ret_weekday,
     }
 
 
 async def _gemini_flight_reasoning(
-    origin: str, destination: str, travel_month: str,
+    origin: str, destination: str,
+    trip_type: str,
+    departure_date: Optional[date], return_date: Optional[date],
     stats: Dict[str, Any], language: str,
-) -> Dict[str, str]:
-    """Ask Gemini for a short recommendation + 2-3 bullet reasoning."""
+) -> Dict[str, Any]:
+    """Ask Gemini for a short recommendation + specific reasons + weekday & booking window advice."""
     lang_names = {
         "en": "English", "it": "Italian", "es": "Spanish",
         "fr": "French", "de": "German",
     }
     target_lang = lang_names.get(language, "English")
 
+    weekday_names_en = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    best_dep_wd = weekday_names_en[stats["best_dep_weekday"]]
+    best_ret_wd = weekday_names_en[stats["best_ret_weekday"]] if stats.get("best_ret_weekday") is not None else None
+
+    dtd = stats["days_until_departure"]
+    duration = stats.get("duration_days")
+
     system = (
-        "You are WeFly's flight price advisor. Given price statistics for a route, "
-        "you provide a very concise BUY_NOW / WAIT / WATCH recommendation with 2-3 short bullet reasons. "
+        "You are WeFly's flight price advisor. You get real numeric stats + specific travel dates. "
+        "Provide a concise BUY_NOW / WAIT / WATCH recommendation with 2-3 short bullet reasons "
+        "that reference the specific numbers (%, €, days), plus a best day-of-week to fly, "
+        "and a best booking-window tip. "
         f"ALL text must be in {target_lang}. Respond in strict JSON only."
     )
 
     schema = {
         "action": "one of: BUY_NOW | WAIT | WATCH",
         "headline": f"3-6 word punchy headline in {target_lang}",
-        "reasons": [f"reason 1 in {target_lang}", f"reason 2 in {target_lang}", f"reason 3 in {target_lang}"],
-        "best_day_hint": f"e.g. 'Book on Tuesdays' or 'Fly Wed→Wed' in {target_lang}"
+        "reasons": [
+            f"specific reason 1 in {target_lang} referencing an actual number",
+            f"specific reason 2 in {target_lang}",
+            f"specific reason 3 in {target_lang}",
+        ],
+        "best_day_of_week": f"day-of-week advice in {target_lang}, e.g. 'Fly Wed→Tue for cheapest fares'",
+        "best_booking_window": f"booking-window advice in {target_lang}, e.g. 'Book within 2 weeks' or 'Wait 3-4 more weeks'"
     }
 
+    trip_desc = (
+        f"Round-trip {departure_date} → {return_date} ({duration} days total)"
+        if trip_type == "round_trip" and departure_date and return_date
+        else f"One-way departing {departure_date}"
+        if departure_date
+        else "Dates flexible"
+    )
+
     prompt = (
-        f"Route: {origin} → {destination}. Travel month: {travel_month}. "
-        f"Current price: €{stats['current_price_eur']}, 30-day low: €{stats['lowest_price_eur']}, "
-        f"30-day high: €{stats['highest_price_eur']}, avg: €{stats['average_price_eur']}, "
-        f"7-day trend: {stats['trend']} ({stats['week_change_pct']:+.1f}%). "
-        f"Heuristic suggests: {stats['recommendation_heuristic']}. "
-        f"Give the traveler a clear recommendation and 3 concise reasons. "
+        f"Route: {origin} → {destination}. Trip: {trip_desc}. "
+        f"Days until departure: {dtd}. "
+        f"Current price: €{stats['current_price_eur']} (round-trip economy simulated). "
+        f"30-day low: €{stats['lowest_price_eur']}, high: €{stats['highest_price_eur']}, avg: €{stats['average_price_eur']}. "
+        f"Weekly trend: {stats['trend']} ({stats['week_change_pct']:+.1f}%). "
+        f"Cheapest departure weekday historically: {best_dep_wd}. "
+        + (f"Cheapest return weekday: {best_ret_wd}. " if best_ret_wd else "")
+        + f"Heuristic suggests: {stats['recommendation_heuristic']}. "
+        f"Give the traveler a clear recommendation and 3 short specific reasons. "
         f"Respond ONLY in JSON matching this schema:\n{json.dumps(schema)}"
     )
 
@@ -2074,23 +2249,42 @@ async def _gemini_flight_reasoning(
             "en": "Save on your flight", "it": "Risparmia sul volo",
         }.get(language, "Save on your flight"),
         "reasons": data.get("reasons") or [],
-        "best_day_hint": (data.get("best_day_hint") or "").strip(),
+        "best_day_of_week": (data.get("best_day_of_week") or "").strip(),
+        "best_booking_window": (data.get("best_booking_window") or "").strip(),
+        # legacy alias for older frontend
+        "best_day_hint": (
+            (data.get("best_day_of_week") or "").strip()
+            or (data.get("best_booking_window") or "").strip()
+        ),
     }
 
 
 @api.post("/flights/monitor")
 async def monitor_flight(payload: FlightMonitorIn):
-    stats = build_price_history(payload.origin_city, payload.destination_city, payload.travel_month)
+    trip_type = payload.trip_type if payload.trip_type in ("one_way", "round_trip") else "round_trip"
+    departure_date = _parse_iso(payload.departure_date)
+    return_date = _parse_iso(payload.return_date) if trip_type == "round_trip" else None
+
+    stats = build_price_history(
+        payload.origin_city, payload.destination_city,
+        departure_date, return_date, trip_type,
+        fallback_month=payload.travel_month,
+    )
     ai = await _gemini_flight_reasoning(
-        payload.origin_city, payload.destination_city, payload.travel_month,
+        payload.origin_city, payload.destination_city,
+        trip_type, departure_date, return_date,
         stats, payload.language,
     )
 
-    # Google Flights deep-link (replaces Skyscanner for flight price monitoring).
-    # Includes origin, destination, and month for a pre-filled search.
+    campaign = (
+        f"flight-monitor-{payload.origin_city.lower().replace(' ', '-')}"
+        f"-{payload.destination_city.lower().replace(' ', '-')}"
+    )
     google_flights_url = url_google_flights(
-        payload.origin_city, payload.destination_city, payload.travel_month,
-        f"flight-monitor-{payload.origin_city.lower().replace(' ', '-')}-{payload.destination_city.lower().replace(' ', '-')}",
+        payload.origin_city, payload.destination_city, campaign,
+        departure_date=departure_date.isoformat() if departure_date else None,
+        return_date=return_date.isoformat() if return_date else None,
+        travel_month=payload.travel_month,
     )
 
     return {
@@ -2098,7 +2292,12 @@ async def monitor_flight(payload: FlightMonitorIn):
         "destination_city": payload.destination_city,
         "origin_code": infer_iata(payload.origin_city),
         "destination_code": infer_iata(payload.destination_city),
+        "trip_type": trip_type,
+        "departure_date": departure_date.isoformat() if departure_date else None,
+        "return_date": return_date.isoformat() if return_date else None,
         "travel_month": payload.travel_month,
+        "duration_days": stats.get("duration_days"),
+        "days_until_departure": stats["days_until_departure"],
         "current_price_eur": stats["current_price_eur"],
         "lowest_price_eur": stats["lowest_price_eur"],
         "highest_price_eur": stats["highest_price_eur"],
@@ -2108,15 +2307,17 @@ async def monitor_flight(payload: FlightMonitorIn):
         "history": stats["history"],
         "recommendation": ai,
         "google_flights_url": google_flights_url,
-        # legacy alias kept for backward compat; frontend now uses google_flights_url
-        "skyscanner_url": google_flights_url,
+        "skyscanner_url": google_flights_url,  # legacy alias
     }
 
 
 class FlightWatchIn(BaseModel):
     origin_city: str
     destination_city: str
-    travel_month: str
+    departure_date: Optional[str] = None
+    return_date: Optional[str] = None
+    trip_type: str = "round_trip"
+    travel_month: Optional[str] = None
     target_price_eur: Optional[float] = None
 
 
@@ -2128,6 +2329,9 @@ async def add_flight_watch(payload: FlightWatchIn, user=Depends(get_current_user
         "user_id": user["user_id"],
         "origin_city": payload.origin_city,
         "destination_city": payload.destination_city,
+        "departure_date": payload.departure_date,
+        "return_date": payload.return_date,
+        "trip_type": payload.trip_type,
         "travel_month": payload.travel_month,
         "target_price_eur": payload.target_price_eur,
         "created_at": datetime.now(timezone.utc),
