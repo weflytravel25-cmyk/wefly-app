@@ -168,7 +168,12 @@ export const api = {
     ),
   getBooking: (booking_id: string) =>
     request<any>(`/bookings/${booking_id}`, { method: "GET" }, true),
-  listMyBookings: () => request<{ bookings: any[] }>("/bookings/mine/list", { method: "GET" }, true),
+  listMyBookings: (status?: "paid" | "pending" | "failed") =>
+    request<{ bookings: any[] }>(
+      `/bookings/mine/list${status ? `?status=${status}` : ""}`,
+      { method: "GET" },
+      true,
+    ),
 };
 
 export { getToken };

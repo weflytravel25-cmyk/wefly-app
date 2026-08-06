@@ -1946,10 +1946,47 @@ async def get_booking(booking_id: str, user=Depends(get_current_user)):
 
 
 @api.get("/bookings/mine/list")
-async def list_my_bookings(user=Depends(get_current_user)):
-    cursor = db.bookings.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1)
+async def list_my_bookings(
+    user=Depends(get_current_user),
+    status: Optional[str] = None,
+):
+    """Return the current user's bookings, most-recent first.
+
+    `status` can be "paid" to filter only successfully-purchased trips.
+    Each booking is enriched with the referenced package title + cover image
+    when a package_id is present so the client can render nice cards without
+    additional round-trips.
+    """
+    q: Dict[str, Any] = {"user_id": user["user_id"]}
+    if status:
+        q["status"] = status
+    cursor = db.bookings.find(q, {"_id": 0}).sort("created_at", -1)
     items = await cursor.to_list(100)
-    return {"bookings": items}
+
+    # Bulk-fetch referenced packages (in-memory curated list, not a DB collection)
+    pkg_ids = {b.get("package_id") for b in items if b.get("package_id")}
+    pkgs: Dict[str, Dict[str, Any]] = {
+        p["package_id"]: p
+        for p in GROUP_PACKAGES
+        if p.get("package_id") in pkg_ids
+    }
+
+    enriched: List[Dict[str, Any]] = []
+    for b in items:
+        pkg = pkgs.get(b.get("package_id") or "")
+        enriched.append({
+            **b,
+            "package": {
+                "package_id": pkg["package_id"],
+                "title": pkg.get("title"),
+                "destination": pkg.get("destination"),
+                "cover_image_url": pkg.get("cover_image_url"),
+                "start_date": pkg.get("start_date"),
+                "end_date": pkg.get("end_date"),
+                "duration_days": pkg.get("duration_days"),
+            } if pkg else None,
+        })
+    return {"bookings": enriched}
 
 
 # ==================================================================
