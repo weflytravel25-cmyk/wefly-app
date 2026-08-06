@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, Pressable, ActivityIndicator } from "react-native";
+import { View, Text, StyleSheet, Pressable, ActivityIndicator, Alert } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { downloadBookingReceipt } from "@/src/utils/downloadReceipt";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 export default function BookingStatus() {
@@ -15,6 +16,7 @@ export default function BookingStatus() {
   const router = useRouter();
   const [booking, setBooking] = useState<any>(null);
   const [status, setStatus] = useState<"pending" | "paid" | "failed">("pending");
+  const [downloading, setDownloading] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
@@ -78,14 +80,41 @@ export default function BookingStatus() {
 
         <View style={styles.actions}>
           {done && (
-            <Pressable
-              onPress={() => router.replace("/(tabs)/explore")}
-              style={styles.cta}
-              testID="continue-btn"
-            >
-              <Ionicons name="airplane" size={18} color="#fff" />
-              <Text style={styles.ctaText}>Back to Explore</Text>
-            </Pressable>
+            <>
+              <Pressable
+                onPress={async () => {
+                  if (!id || downloading) return;
+                  setDownloading(true);
+                  try {
+                    await downloadBookingReceipt(String(id));
+                  } catch (e: any) {
+                    Alert.alert(t("receipt.failed"), e?.message || "");
+                  } finally {
+                    setDownloading(false);
+                  }
+                }}
+                style={({ pressed }) => [styles.receiptBtn, pressed && { opacity: 0.9 }]}
+                testID="receipt-btn"
+                disabled={downloading}
+              >
+                {downloading ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="document-text-outline" size={18} color="#fff" />
+                )}
+                <Text style={styles.receiptBtnText}>
+                  {downloading ? t("receipt.downloading") : t("receipt.download")}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.replace("/(tabs)/explore")}
+                style={styles.cta}
+                testID="continue-btn"
+              >
+                <Ionicons name="airplane" size={18} color={colors.onBrandSecondary} />
+                <Text style={styles.ctaText}>Back to Explore</Text>
+              </Pressable>
+            </>
           )}
           {failed && (
             <Pressable
@@ -142,7 +171,17 @@ const styles = StyleSheet.create({
     color: "rgba(255,255,255,0.4)", fontFamily: fonts.mono,
     fontSize: 11, letterSpacing: 2,
   },
-  actions: { marginBottom: spacing.lg },
+  actions: { marginBottom: spacing.lg, gap: spacing.sm },
+  receiptBtn: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center",
+    gap: spacing.sm, height: 52, borderRadius: radius.pill,
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.25)",
+    backgroundColor: "rgba(255,255,255,0.08)",
+  },
+  receiptBtnText: {
+    color: "#fff", fontFamily: fonts.displayBold,
+    fontSize: 14, fontWeight: "700", letterSpacing: 0.3,
+  },
   cta: {
     flexDirection: "row", alignItems: "center", justifyContent: "center",
     gap: spacing.sm, height: 56, borderRadius: radius.pill,

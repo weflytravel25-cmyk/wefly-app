@@ -110,6 +110,9 @@ const en: Dict = {
   "saved.purchased.on": "Booked",
   "saved.purchased.days": "{n} days",
   "saved.purchased.view": "View booking →",
+  "receipt.download": "Download receipt (PDF)",
+  "receipt.downloading": "Preparing PDF…",
+  "receipt.failed": "Could not download receipt",
 
   // Profile
   "profile.kicker": "PASSENGER PROFILE",
@@ -367,6 +370,9 @@ const it: Dict = {
   "saved.purchased.on": "Prenotato",
   "saved.purchased.days": "{n} giorni",
   "saved.purchased.view": "Vedi prenotazione →",
+  "receipt.download": "Scarica ricevuta (PDF)",
+  "receipt.downloading": "Preparo il PDF…",
+  "receipt.failed": "Impossibile scaricare la ricevuta",
 
   "profile.kicker": "PROFILO PASSEGGERO",
   "profile.log": "REGISTRO DI VOLO",

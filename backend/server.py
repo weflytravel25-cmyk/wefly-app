@@ -11,7 +11,7 @@ from urllib.parse import urlencode, quote_plus, urlparse, quote
 import httpx
 import stripe
 from fastapi import FastAPI, APIRouter, HTTPException, Header, Depends, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
@@ -1943,6 +1943,298 @@ async def get_booking(booking_id: str, user=Depends(get_current_user)):
     if not doc:
         raise HTTPException(status_code=404, detail="Not found")
     return doc
+
+
+# ==================================================================
+# BOOKING RECEIPT PDF
+# ==================================================================
+def _build_receipt_pdf(booking: Dict[str, Any], user: Dict[str, Any],
+                       package: Optional[Dict[str, Any]]) -> bytes:
+    """Render a nicely-styled A4 PDF receipt using reportlab. Returns raw bytes."""
+    import io
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib import colors as rl_colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
+    from reportlab.platypus import (
+        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+    )
+
+    BRAND_PRIMARY = rl_colors.HexColor("#0B1120")
+    BRAND_SECONDARY = rl_colors.HexColor("#9BCFA5")
+    BRAND_TERTIARY = rl_colors.HexColor("#E7F3EA")
+    INK = rl_colors.HexColor("#111827")
+    MUTED = rl_colors.HexColor("#6B7280")
+    LINE = rl_colors.HexColor("#E5E7EB")
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=A4,
+        leftMargin=18 * mm, rightMargin=18 * mm,
+        topMargin=18 * mm, bottomMargin=18 * mm,
+        title=f"WeFly receipt {booking['booking_id']}",
+        author="WeFly",
+    )
+
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle(
+        name="Kicker",
+        fontName="Helvetica-Bold",
+        fontSize=8, leading=10, textColor=BRAND_SECONDARY,
+        alignment=TA_LEFT,
+    ))
+    styles.add(ParagraphStyle(
+        name="H1",
+        fontName="Helvetica-Bold",
+        fontSize=28, leading=32, textColor=INK,
+    ))
+    styles.add(ParagraphStyle(
+        name="H2",
+        fontName="Helvetica-Bold",
+        fontSize=14, leading=18, textColor=INK,
+    ))
+    styles.add(ParagraphStyle(
+        name="Label",
+        fontName="Helvetica",
+        fontSize=8, leading=10, textColor=MUTED,
+        alignment=TA_LEFT, spaceAfter=2,
+    ))
+    styles.add(ParagraphStyle(
+        name="Value",
+        fontName="Helvetica-Bold",
+        fontSize=11, leading=14, textColor=INK,
+    ))
+    styles.add(ParagraphStyle(
+        name="RightLabel", parent=styles["Label"], alignment=TA_RIGHT,
+    ))
+    styles.add(ParagraphStyle(
+        name="RightValue", parent=styles["Value"], alignment=TA_RIGHT,
+    ))
+    styles.add(ParagraphStyle(
+        name="FooterSmall",
+        fontName="Helvetica",
+        fontSize=8, leading=11, textColor=MUTED,
+        alignment=TA_CENTER,
+    ))
+
+    story: List[Any] = []
+
+    # ---------- Header: WeFly logo (text) + "RECEIPT" badge ----------
+    logo_para = Paragraph(
+        '<font name="Helvetica-Bold" size="24" color="#0B1120">Wefly</font>'
+        '<font name="Helvetica-Bold" size="24" color="#9BCFA5"> ✈</font>',
+        styles["Normal"],
+    )
+    receipt_badge = Paragraph(
+        '<para align="right">'
+        '<font name="Helvetica-Bold" size="9" color="#9BCFA5">RECEIPT</font><br/>'
+        f'<font name="Helvetica" size="9" color="#6B7280">'
+        f'No. {booking["booking_id"].upper()}</font>'
+        '</para>',
+        styles["Normal"],
+    )
+    header_tbl = Table([[logo_para, receipt_badge]], colWidths=[100 * mm, 74 * mm])
+    header_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    story.append(header_tbl)
+    story.append(Spacer(1, 4 * mm))
+
+    # Divider
+    story.append(_pdf_hr(LINE))
+    story.append(Spacer(1, 6 * mm))
+
+    # ---------- Title ----------
+    tagline = "Thanks for booking with WeFly."
+    story.append(Paragraph(tagline, styles["H1"]))
+    story.append(Spacer(1, 8 * mm))
+
+    # ---------- Two-column meta ----------
+    def kv(label: str, value: str, right: bool = False) -> Any:
+        return [
+            Paragraph(label.upper(), styles["RightLabel" if right else "Label"]),
+            Paragraph(value or "—", styles["RightValue" if right else "Value"]),
+        ]
+
+    def _fmt_dt(iso_or_dt: Any) -> str:
+        if not iso_or_dt:
+            return "—"
+        try:
+            if isinstance(iso_or_dt, str):
+                d = iso_or_dt.split("T")[0]
+                y, m, day = d.split("-")
+                return f"{int(day):02d} {['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][int(m)-1]} {y}"
+            # datetime
+            return iso_or_dt.strftime("%d %b %Y")
+        except Exception:
+            return str(iso_or_dt)
+
+    customer_name = user.get("name") or booking.get("billing_email") or "—"
+    customer_email = user.get("email") or booking.get("billing_email") or "—"
+    booked_on = _fmt_dt(booking.get("paid_at") or booking.get("created_at"))
+
+    meta_rows = [
+        [
+            Paragraph("BILLED TO", styles["Label"]),
+            Paragraph("BOOKING DATE", styles["RightLabel"]),
+        ],
+        [
+            Paragraph(f"<b>{customer_name}</b><br/>{customer_email}", styles["Normal"]),
+            Paragraph(f"<para align='right'><b>{booked_on}</b></para>", styles["Normal"]),
+        ],
+    ]
+    meta_tbl = Table(meta_rows, colWidths=[87 * mm, 87 * mm])
+    meta_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 4),
+        ("TOPPADDING", (0, 1), (-1, 1), 0),
+    ]))
+    story.append(meta_tbl)
+    story.append(Spacer(1, 8 * mm))
+    story.append(_pdf_hr(LINE))
+    story.append(Spacer(1, 6 * mm))
+
+    # ---------- Line items table ----------
+    pkg_title = (package or {}).get("title") or booking.get("description") or "WeFly booking"
+    pkg_destination = (package or {}).get("destination") or ""
+    duration_days = (package or {}).get("duration_days")
+    start_d = _fmt_dt((package or {}).get("start_date"))
+    end_d = _fmt_dt((package or {}).get("end_date"))
+    date_range = f"{start_d} → {end_d}" if start_d != "—" and end_d != "—" else "—"
+
+    currency = booking.get("currency") or "EUR"
+    amount_cents = int(booking.get("amount_eur_cents") or 0)
+    amount = amount_cents / 100.0
+    amount_fmt = f"€{amount:,.2f}" if currency == "EUR" else f"{amount:,.2f} {currency}"
+
+    description_para = Paragraph(
+        f"<b>{pkg_title}</b><br/>"
+        f"<font size='9' color='#6B7280'>"
+        f"{pkg_destination}"
+        + (f" · {duration_days} days" if duration_days else "")
+        + (f"<br/>{date_range}" if date_range != "—" else "")
+        + "</font>",
+        styles["Normal"],
+    )
+
+    line_items = [
+        [
+            Paragraph("<b>Description</b>", styles["Label"]),
+            Paragraph("<b>Qty</b>", styles["RightLabel"]),
+            Paragraph("<b>Amount</b>", styles["RightLabel"]),
+        ],
+        [
+            description_para,
+            Paragraph("<para align='right'>1</para>", styles["Normal"]),
+            Paragraph(f"<para align='right'>{amount_fmt}</para>", styles["Value"]),
+        ],
+    ]
+    items_tbl = Table(line_items, colWidths=[110 * mm, 20 * mm, 44 * mm])
+    items_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.6, LINE),
+        ("TOPPADDING", (0, 1), (-1, 1), 8),
+        ("BOTTOMPADDING", (0, 1), (-1, 1), 8),
+        ("LINEBELOW", (0, 1), (-1, 1), 0.6, LINE),
+    ]))
+    story.append(items_tbl)
+    story.append(Spacer(1, 4 * mm))
+
+    # ---------- Totals ----------
+    total_rows = [
+        [Paragraph("Subtotal", styles["Label"]),
+         Paragraph(f"<para align='right'>{amount_fmt}</para>", styles["Normal"])],
+        [Paragraph("VAT (included)", styles["Label"]),
+         Paragraph("<para align='right'>—</para>", styles["Normal"])],
+        [Paragraph("<b>TOTAL PAID</b>", styles["Value"]),
+         Paragraph(f"<para align='right'><b>{amount_fmt}</b></para>", styles["H2"])],
+    ]
+    totals_tbl = Table(total_rows, colWidths=[130 * mm, 44 * mm])
+    totals_tbl.setStyle(TableStyle([
+        ("LINEABOVE", (0, 2), (-1, 2), 0.8, BRAND_PRIMARY),
+        ("TOPPADDING", (0, 2), (-1, 2), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    story.append(totals_tbl)
+    story.append(Spacer(1, 12 * mm))
+
+    # ---------- Payment method box ----------
+    paid_status = (booking.get("status") or "paid").upper()
+    method = (booking.get("provider") or "Stripe (mock)").title()
+    payment_box_content = Table([
+        [Paragraph("PAYMENT STATUS", styles["Label"]),
+         Paragraph("PAYMENT METHOD", styles["Label"])],
+        [
+            Paragraph(f'<font name="Helvetica-Bold" color="#065F46">{paid_status}</font>', styles["Value"]),
+            Paragraph(method, styles["Value"]),
+        ],
+    ], colWidths=[85 * mm, 89 * mm])
+    payment_box_content.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), BRAND_TERTIARY),
+        ("BOX", (0, 0), (-1, -1), 0, BRAND_TERTIARY),
+        ("LEFTPADDING", (0, 0), (-1, -1), 12),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    story.append(payment_box_content)
+    story.append(Spacer(1, 12 * mm))
+
+    # ---------- Footer text ----------
+    story.append(_pdf_hr(LINE))
+    story.append(Spacer(1, 4 * mm))
+    story.append(Paragraph(
+        "WeFly · I, You, WeFly<br/>"
+        "This receipt has been issued electronically and is valid without a signature.<br/>"
+        "For assistance contact support@wefly.travel — quote your booking reference above.",
+        styles["FooterSmall"],
+    ))
+
+    doc.build(story)
+    return buf.getvalue()
+
+
+def _pdf_hr(color) -> Any:
+    """Return a thin horizontal rule (via a 1-cell Table) that plays well with reportlab flow."""
+    from reportlab.platypus import Table, TableStyle
+    t = Table([[""]], colWidths=[174 * 2.83464567])  # mm→pt
+    t.setStyle(TableStyle([
+        ("LINEBELOW", (0, 0), (-1, -1), 0.6, color),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 0),
+    ]))
+    return t
+
+
+@api.get("/bookings/{booking_id}/receipt.pdf")
+async def get_booking_receipt(booking_id: str, user=Depends(get_current_user)):
+    """Return a PDF receipt for a paid booking. Only the owner can download it."""
+    booking = await db.bookings.find_one(
+        {"booking_id": booking_id, "user_id": user["user_id"]}, {"_id": 0}
+    )
+    if not booking:
+        raise HTTPException(status_code=404, detail="Not found")
+    if booking.get("status") != "paid":
+        raise HTTPException(status_code=409, detail="Booking not yet paid")
+
+    package = next(
+        (p for p in GROUP_PACKAGES if p.get("package_id") == booking.get("package_id")),
+        None,
+    )
+
+    pdf_bytes = _build_receipt_pdf(booking, user, package)
+    filename = f"WeFly-receipt-{booking_id}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "Cache-Control": "private, max-age=60",
+        },
+    )
 
 
 @api.get("/bookings/mine/list")
