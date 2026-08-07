@@ -18,6 +18,7 @@ import { api } from "@/src/api/client";
 import BoardingPassCard from "@/src/components/BoardingPassCard";
 import { useI18n } from "@/src/i18n";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { shareTrip } from "@/src/utils/shareTrip";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const CATEGORY_ICONS: Record<string, any> = {
@@ -142,18 +143,37 @@ export default function ItineraryDetail() {
           <Ionicons name="chevron-back" size={22} color={colors.onSurface} />
         </Pressable>
         <Text style={styles.headerTitle}>{t("itin.header")}</Text>
-        <Pressable
-          onPress={toggleSave}
-          disabled={saving}
-          style={styles.iconBtn}
-          testID="save-button"
-        >
-          <Ionicons
-            name={saved ? "bookmark" : "bookmark-outline"}
-            size={22}
-            color={saved ? colors.brandSecondary : colors.onSurface}
-          />
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() =>
+              shareTrip({
+                emoji: "🗺️",
+                title: `${itin.destination} · ${itin.duration_days} ${itin.duration_days === 1 ? "day" : "days"}`,
+                subtitle: `${itin.origin_code || ""} → ${itin.destination_code || ""} · ${itin.budget?.toUpperCase?.() || ""}${
+                  itin.total_estimated_cost_eur ? ` · €${Math.round(itin.total_estimated_cost_eur)}` : ""
+                }`,
+                path: `/itinerary/${itin.itinerary_id}`,
+              })
+            }
+            hitSlop={12}
+            style={styles.iconBtn}
+            testID="share-button"
+          >
+            <Ionicons name="share-outline" size={22} color={colors.onSurface} />
+          </Pressable>
+          <Pressable
+            onPress={toggleSave}
+            disabled={saving}
+            style={styles.iconBtn}
+            testID="save-button"
+          >
+            <Ionicons
+              name={saved ? "bookmark" : "bookmark-outline"}
+              size={22}
+              color={saved ? colors.brandSecondary : colors.onSurface}
+            />
+          </Pressable>
+        </View>
       </SafeAreaView>
 
       <KeyboardAvoidingView
@@ -407,6 +427,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   iconBtn: { padding: 8 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 2 },
   headerTitle: {
     fontFamily: fonts.displayBold,
     fontSize: 15,
