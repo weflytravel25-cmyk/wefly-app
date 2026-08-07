@@ -28,7 +28,7 @@ type ChatMessage = {
   created_at: string;
 };
 
-const POLL_MS = 4000;
+const POLL_MS = 7000;
 
 export default function CommunityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
