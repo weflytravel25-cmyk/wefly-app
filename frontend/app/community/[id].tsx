@@ -11,6 +11,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { shareTrip } from "@/src/utils/shareTrip";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const VIBE_COLORS: Record<string, string> = {
@@ -186,6 +187,24 @@ export default function CommunityDetail() {
               testID="back-button"
             >
               <Ionicons name="chevron-back" size={22} color="#fff" />
+            </Pressable>
+            <View style={{ flex: 1 }} />
+            <Pressable
+              onPress={() =>
+                shareTrip({
+                  emoji: "✈️",
+                  title: trip.title,
+                  subtitle: `${trip.destination} · ${trip.start_date} → ${trip.end_date}${
+                    typeof trip.spots_left === "number" ? ` · ${trip.spots_left} spots left` : ""
+                  }`,
+                  path: `/community/${trip.trip_id}`,
+                })
+              }
+              style={styles.backBtn}
+              hitSlop={12}
+              testID="share-button"
+            >
+              <Ionicons name="share-outline" size={20} color="#fff" />
             </Pressable>
           </SafeAreaView>
 

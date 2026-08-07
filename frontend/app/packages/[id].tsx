@@ -14,6 +14,7 @@ import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { shareTrip } from "@/src/utils/shareTrip";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 export default function PackageDetail() {
@@ -92,9 +93,26 @@ export default function PackageDetail() {
               style={StyleSheet.absoluteFillObject}
             />
             <SafeAreaView edges={["top"]} style={styles.heroTop}>
-              <Pressable onPress={() => router.back()} style={styles.backBtn} hitSlop={12} testID="back-button">
-                <Ionicons name="chevron-back" size={22} color="#fff" />
-              </Pressable>
+              <View style={styles.heroTopLeft}>
+                <Pressable onPress={() => router.back()} style={styles.backBtn} hitSlop={12} testID="back-button">
+                  <Ionicons name="chevron-back" size={22} color="#fff" />
+                </Pressable>
+                <Pressable
+                  onPress={() =>
+                    shareTrip({
+                      emoji: "🎒",
+                      title: pkg.title,
+                      subtitle: `${pkg.destination} · ${pkg.date_from} → ${pkg.date_to} · ${formatPrice(pkg.price_eur_cents / 100)}`,
+                      path: `/packages/${pkg.package_id || id}`,
+                    })
+                  }
+                  style={styles.backBtn}
+                  hitSlop={12}
+                  testID="share-button"
+                >
+                  <Ionicons name="share-outline" size={20} color="#fff" />
+                </Pressable>
+              </View>
               <View style={styles.priceHero}>
                 <Text style={styles.priceHeroLabel}>FROM</Text>
                 <Text style={styles.priceHeroValue}>{formatPrice(pkg.price_eur_cents / 100)}</Text>
@@ -207,6 +225,9 @@ const styles = StyleSheet.create({
   heroTop: {
     flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start",
     paddingHorizontal: spacing.md,
+  },
+  heroTopLeft: {
+    flexDirection: "row", gap: 8, alignItems: "center",
   },
   backBtn: {
     width: 40, height: 40, borderRadius: 20,
