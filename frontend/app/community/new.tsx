@@ -3,10 +3,12 @@ import {
   View, Text, StyleSheet, ScrollView, TextInput, Pressable,
   ActivityIndicator, KeyboardAvoidingView, Platform, Alert,
 } from "react-native";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { api } from "@/src/api/client";
+import { api, absoluteUrl } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
@@ -16,6 +18,11 @@ type Suggestion = {
   title_suggestion: string;
   description: string;
   highlights: string[];
+};
+
+type CoverResp = {
+  cover_id: string;
+  cover_url: string;
 };
 
 export default function CommunityNew() {
@@ -39,6 +46,11 @@ export default function CommunityNew() {
   const [appliedTitle, setAppliedTitle] = useState(false);
   const [appliedDesc, setAppliedDesc] = useState(false);
 
+  // AI cover image state
+  const [coverLoading, setCoverLoading] = useState(false);
+  const [cover, setCover] = useState<CoverResp | null>(null);
+  const [coverApplied, setCoverApplied] = useState(true); // auto-applied by default when generated
+
   const canSubmit =
     title.trim().length >= 3 &&
     destination.trim().length >= 2 &&
@@ -57,22 +69,58 @@ export default function CommunityNew() {
       return;
     }
     setAiLoading(true);
+    setCoverLoading(true);
     setAppliedTitle(false);
     setAppliedDesc(false);
+    setCover(null);
+    setCoverApplied(true);
+    // Fire both AI requests in parallel — text is fast, image takes 5-15s.
+    const textPromise = api.communityAssistItinerary({
+      destination: destination.trim(),
+      start_date: startDate.trim(),
+      end_date: endDate.trim(),
+      vibe,
+      hint: aiHint.trim() || undefined,
+      language: lang,
+    }).then((r) => {
+      setAiSuggestion(r);
+    }).catch((e: any) => {
+      Alert.alert("AI", e?.message || "Failed to generate itinerary");
+    }).finally(() => {
+      setAiLoading(false);
+    });
+
+    const coverPromise = api.communityAssistCover({
+      destination: destination.trim(),
+      vibe,
+      hint: aiHint.trim() || undefined,
+    }).then((r) => {
+      setCover(r);
+    }).catch(() => {
+      // Cover is a nice-to-have — silently degrade to default fallback cover
+    }).finally(() => {
+      setCoverLoading(false);
+    });
+
+    await Promise.all([textPromise, coverPromise]);
+  };
+
+  const regenerateCover = async () => {
+    if (!destination.trim() || coverLoading) return;
+    setCoverLoading(true);
+    setCover(null);
     try {
-      const r = await api.communityAssistItinerary({
+      const r = await api.communityAssistCover({
         destination: destination.trim(),
-        start_date: startDate.trim(),
-        end_date: endDate.trim(),
         vibe,
         hint: aiHint.trim() || undefined,
-        language: lang,
       });
-      setAiSuggestion(r);
+      setCover(r);
+      setCoverApplied(true);
     } catch (e: any) {
-      Alert.alert("AI", e?.message || "Failed to generate");
+      Alert.alert("AI", e?.message || "Failed to generate cover");
     } finally {
-      setAiLoading(false);
+      setCoverLoading(false);
     }
   };
 
@@ -107,6 +155,10 @@ export default function CommunityNew() {
         max_participants: Math.max(2, Math.min(30, parseInt(maxParticipants, 10) || 6)),
         description: description.trim(),
         vibe,
+        // Include the AI-generated cover if the user kept it applied
+        cover_image_url: coverApplied && cover?.cover_url
+          ? absoluteUrl(cover.cover_url)
+          : undefined,
       });
       router.replace({ pathname: "/community/[id]", params: { id: trip.trip_id } });
     } catch (e: any) {
@@ -328,6 +380,70 @@ export default function CommunityNew() {
                 </Pressable>
               </View>
             )}
+
+            {/* Cover image preview */}
+            {(coverLoading || cover) && (
+              <View style={styles.coverBlock} testID="ai-cover-block">
+                <View style={styles.coverHeaderRow}>
+                  <Text style={styles.aiOutLabel}>{t("community.ai.cover.label")}</Text>
+                  {cover && (
+                    <View style={styles.coverActions}>
+                      <Pressable
+                        onPress={() => setCoverApplied((v) => !v)}
+                        style={styles.coverToggle}
+                        hitSlop={8}
+                        testID="ai-cover-toggle"
+                      >
+                        <Ionicons
+                          name={coverApplied ? "checkbox" : "square-outline"}
+                          size={16}
+                          color={coverApplied ? colors.brandSecondary : colors.onSurfaceTertiary}
+                        />
+                        <Text style={styles.coverToggleText}>
+                          {coverApplied ? t("community.ai.cover.applied") : t("community.ai.cover.use")}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={regenerateCover}
+                        hitSlop={8}
+                        disabled={coverLoading}
+                        style={styles.coverRegenBtn}
+                        testID="ai-cover-regen"
+                      >
+                        <Ionicons name="refresh" size={12} color={colors.onBrandSecondary} />
+                        <Text style={styles.coverRegenText}>{t("community.ai.cover.regen")}</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+                <View style={styles.coverImageWrap}>
+                  {coverLoading || !cover ? (
+                    <View style={styles.coverLoading}>
+                      <ActivityIndicator size="small" color="#fff" />
+                      <Text style={styles.coverLoadingText}>{t("community.ai.cover.loading")}</Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Image
+                        source={{ uri: absoluteUrl(cover.cover_url) }}
+                        style={StyleSheet.absoluteFillObject}
+                        contentFit="cover"
+                        transition={150}
+                      />
+                      <LinearGradient
+                        pointerEvents="none"
+                        colors={["rgba(11,17,32,0)", "rgba(11,17,32,0.55)"]}
+                        style={StyleSheet.absoluteFillObject}
+                      />
+                      <View style={styles.coverBadge}>
+                        <Ionicons name="sparkles" size={10} color={colors.onBrandSecondary} />
+                        <Text style={styles.coverBadgeText}>AI</Text>
+                      </View>
+                    </>
+                  )}
+                </View>
+              </View>
+            )}
           </View>
 
           <Field label={t("community.form.description")}>
@@ -510,6 +626,94 @@ const styles = StyleSheet.create({
   applyAllText: {
     fontFamily: fonts.displayBold, fontWeight: "800",
     color: "#fff", fontSize: 12, letterSpacing: 0.4,
+  },
+
+  // AI Cover block
+  coverBlock: {
+    marginTop: spacing.md,
+    gap: spacing.sm,
+  },
+  coverHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  coverActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  coverToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  coverToggleText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    fontWeight: "700",
+    color: colors.onSurface,
+    letterSpacing: 0.2,
+  },
+  coverRegenBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandSecondary,
+  },
+  coverRegenText: {
+    fontFamily: fonts.bodyBold,
+    fontSize: 11,
+    fontWeight: "800",
+    color: colors.onBrandSecondary,
+    letterSpacing: 0.3,
+  },
+  coverImageWrap: {
+    height: 170,
+    borderRadius: radius.md,
+    overflow: "hidden",
+    backgroundColor: colors.surfaceInverse,
+    borderWidth: 1,
+    borderColor: colors.border,
+    position: "relative",
+  },
+  coverLoading: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  coverLoadingText: {
+    fontFamily: fonts.mono,
+    fontSize: 11,
+    letterSpacing: 1.4,
+    color: "#fff",
+  },
+  coverBadge: {
+    position: "absolute",
+    top: spacing.sm,
+    right: spacing.sm,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandSecondary,
+  },
+  coverBadgeText: {
+    fontFamily: fonts.mono,
+    fontSize: 9,
+    fontWeight: "800",
+    color: colors.onBrandSecondary,
+    letterSpacing: 1.4,
   },
 
   errorBox: {

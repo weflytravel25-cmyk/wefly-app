@@ -196,6 +196,11 @@ const en: Dict = {
   "community.ai.apply.all": "Use everything",
   "community.ai.applied": "Applied ✓",
   "community.ai.needs.dest": "Enter a destination + dates first",
+  "community.ai.cover.label": "AI cover photo",
+  "community.ai.cover.loading": "Painting your destination…",
+  "community.ai.cover.regen": "Regenerate",
+  "community.ai.cover.use": "Use this cover",
+  "community.ai.cover.applied": "Cover applied",
 
   // Community chat
   "community.chat.title": "Group chat",
@@ -454,6 +459,11 @@ const it: Dict = {
   "community.ai.apply.all": "Usa tutto",
   "community.ai.applied": "Applicato ✓",
   "community.ai.needs.dest": "Inserisci prima destinazione e date",
+  "community.ai.cover.label": "Copertina AI",
+  "community.ai.cover.loading": "Sto dipingendo la tua destinazione…",
+  "community.ai.cover.regen": "Rigenera",
+  "community.ai.cover.use": "Usa questa copertina",
+  "community.ai.cover.applied": "Copertina attiva",
 
   // Community chat
   "community.chat.title": "Chat di gruppo",

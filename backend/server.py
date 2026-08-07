@@ -1,11 +1,12 @@
 import os
+import base64
 import re
 import json
 import uuid
 import logging
 from datetime import datetime, timedelta, timezone, date
 from pathlib import Path
-from typing import List, Optional, Any, Dict
+from typing import List, Optional, Any, Dict, Tuple
 from urllib.parse import urlencode, quote_plus, urlparse, quote
 
 import httpx
@@ -1428,6 +1429,115 @@ async def community_assist_itinerary(payload: CommunityAssistIn, user=Depends(ge
         "description": (data.get("description") or "").strip(),
         "highlights": highlights,
     }
+
+
+# ==================================================================
+# COMMUNITY COVER IMAGE — AI-generated destination photo
+# ==================================================================
+class CommunityCoverIn(BaseModel):
+    destination: str = Field(min_length=2, max_length=80)
+    vibe: Optional[str] = None
+    hint: Optional[str] = Field(default=None, max_length=200)
+
+
+def _cover_prompt(destination: str, vibe: Optional[str], hint: Optional[str]) -> str:
+    """Build a photorealistic prompt for the destination cover image."""
+    vibe_mood = {
+        "chill": "relaxed golden-hour warm light, wide open composition, dreamy",
+        "party": "vibrant nightlife or festival, string lights, dusk energy, cinematic",
+        "cultural": "historic architecture, warm afternoon light, editorial travel magazine style",
+        "adventure": "epic natural landscape, dramatic sky, wide angle, moody",
+    }
+    mood = vibe_mood.get((vibe or "chill").lower(), vibe_mood["chill"])
+    extra = f" Include a hint of: {hint}." if hint else ""
+    return (
+        f"Ultra-realistic cinematic travel photograph of {destination}. "
+        f"{mood}. Iconic landmarks, characteristic architecture and landscape recognizable "
+        f"as {destination}. Landscape orientation, 16:9, high resolution, sharp focus, "
+        f"vivid but natural colors, no text, no watermarks, no people close to camera, "
+        f"the destination itself is the hero of the shot.{extra}"
+    )
+
+
+async def _generate_cover_image_b64(destination: str, vibe: Optional[str], hint: Optional[str]) -> Tuple[bytes, str]:
+    """Call Gemini Nano Banana via the Emergent LLM key. Returns (image_bytes, mime_type)."""
+    from emergentintegrations.llm.chat import LlmChat as _LlmChat, UserMessage as _UserMessage
+
+    prompt = _cover_prompt(destination, vibe, hint)
+    chat = _LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"wefly-cover-{uuid.uuid4().hex[:8]}",
+        system_message=(
+            "You are an expert travel photographer. Return ONE landscape photograph "
+            "of the requested destination. No text overlays, no people posing."
+        ),
+    ).with_model("gemini", "gemini-3.1-flash-image-preview").with_params(modalities=["image", "text"])
+
+    _, images = await chat.send_message_multimodal_response(_UserMessage(text=prompt))
+    if not images:
+        raise HTTPException(status_code=502, detail="AI cover generation returned no image")
+    img = images[0]
+    b64 = img.get("data") or ""
+    mime = img.get("mime_type") or "image/png"
+    if not b64:
+        raise HTTPException(status_code=502, detail="AI cover generation returned empty data")
+    return base64.b64decode(b64), mime
+
+
+@api.post("/community/assist-cover")
+async def community_assist_cover(
+    payload: CommunityCoverIn,
+    request: Request,
+    user=Depends(get_current_user),
+):
+    """Generate a photorealistic cover image for a community trip's destination.
+
+    The image is stored in the `community_cover_images` collection and can be fetched
+    by the returned `cover_url` (public, no auth required). This makes it referenceable
+    from anywhere in the app (WebView, share previews, etc.) once the trip is created.
+    """
+    image_bytes, mime = await _generate_cover_image_b64(
+        payload.destination, payload.vibe, payload.hint,
+    )
+
+    cover_id = f"cover_{uuid.uuid4().hex[:12]}"
+    await db.community_cover_images.insert_one({
+        "cover_id": cover_id,
+        "user_id": user["user_id"],
+        "destination": payload.destination,
+        "vibe": payload.vibe,
+        "mime_type": mime,
+        "image_b64": base64.b64encode(image_bytes).decode("ascii"),
+        "size_bytes": len(image_bytes),
+        "created_at": datetime.now(timezone.utc),
+    })
+
+    # Build absolute-ish URL — the frontend prepends its own EXPO_BACKEND_URL when it's a
+    # relative path, so returning a `/api/...` path keeps this environment-portable.
+    cover_url = f"/api/community/covers/{cover_id}"
+    return {
+        "cover_id": cover_id,
+        "cover_url": cover_url,
+        "mime_type": mime,
+        "destination": payload.destination,
+    }
+
+
+@api.get("/community/covers/{cover_id}")
+async def get_community_cover(cover_id: str):
+    """Serve a previously-generated community cover image. Public (no auth)."""
+    doc = await db.community_cover_images.find_one({"cover_id": cover_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Cover not found")
+    try:
+        img_bytes = base64.b64decode(doc["image_b64"])
+    except Exception:
+        raise HTTPException(status_code=500, detail="Cover corrupted")
+    return Response(
+        content=img_bytes,
+        media_type=doc.get("mime_type") or "image/png",
+        headers={"Cache-Control": "public, max-age=604800, immutable"},
+    )
 
 
 # ==================================================================

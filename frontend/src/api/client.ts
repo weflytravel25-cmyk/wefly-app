@@ -4,6 +4,16 @@ import { Platform } from "react-native";
 const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 const TOKEN_KEY = "wefly_session_token";
 
+/**
+ * Prepend the backend base URL to a relative /api/... path so it can be used as an
+ * `<Image source={{uri}}/>` src from the mobile app or web preview.
+ */
+export function absoluteUrl(path: string): string {
+  if (!path) return path;
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  return `${BASE_URL}${path}`;
+}
+
 async function getToken(): Promise<string | null> {
   if (Platform.OS === "web") {
     try {
@@ -151,6 +161,18 @@ export const api = {
   }) =>
     request<{ title_suggestion: string; description: string; highlights: string[] }>(
       "/community/assist-itinerary",
+      { method: "POST", body: JSON.stringify(payload) },
+      true
+    ),
+
+  // AI-generated destination cover image (Gemini Nano Banana)
+  communityAssistCover: (payload: {
+    destination: string;
+    vibe?: string;
+    hint?: string;
+  }) =>
+    request<{ cover_id: string; cover_url: string; mime_type: string; destination: string }>(
+      "/community/assist-cover",
       { method: "POST", body: JSON.stringify(payload) },
       true
     ),
