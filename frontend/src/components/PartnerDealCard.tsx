@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet, Pressable, Linking } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { colors, spacing, radius, fonts, shadows } from "../theme/tokens";
 
 type Deal = {
@@ -13,6 +14,7 @@ type Deal = {
 };
 
 export default function PartnerDealCard({ deal }: { deal: Deal }) {
+  const { translate } = useAutoTranslate();
   const open = () => Linking.openURL(deal.url).catch(() => {});
   return (
     <Pressable
@@ -24,10 +26,10 @@ export default function PartnerDealCard({ deal }: { deal: Deal }) {
         <Text style={styles.partner}>{deal.partner}</Text>
       </View>
       <View style={styles.body}>
-        <Text style={styles.title}>{deal.title}</Text>
-        <Text style={styles.subtitle}>{deal.subtitle}</Text>
+        <Text style={styles.title}>{translate(deal.title)}</Text>
+        <Text style={styles.subtitle}>{translate(deal.subtitle)}</Text>
         <View style={styles.ctaRow}>
-          <Text style={styles.cta}>{deal.cta}</Text>
+          <Text style={styles.cta}>{translate(deal.cta)}</Text>
           <Ionicons name="arrow-forward" size={14} color={colors.onSurface} />
         </View>
       </View>

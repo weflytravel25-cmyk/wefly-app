@@ -19,6 +19,7 @@ import { api } from "@/src/api/client";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useI18n } from "@/src/i18n";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { colors, spacing, fonts, radius, shadows } from "@/src/theme/tokens";
 
 export default function Explore() {
@@ -30,6 +31,7 @@ export default function Explore() {
   const { user } = useAuth();
   const { t } = useI18n();
   const { formatPrice } = useCurrency();
+  const { translate } = useAutoTranslate();
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -145,7 +147,7 @@ export default function Explore() {
                   </View>
                   <View style={styles.pkgFooter}>
                     <Text style={styles.pkgDur}>{p.duration_days}D · {p.spots_available} spots</Text>
-                    <Text style={styles.pkgTitle} numberOfLines={2}>{p.title}</Text>
+                    <Text style={styles.pkgTitle} numberOfLines={2}>{translate(p.title)}</Text>
                   </View>
                 </Pressable>
               ))}

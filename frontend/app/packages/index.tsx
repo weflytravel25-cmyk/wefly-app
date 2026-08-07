@@ -8,11 +8,13 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 export default function PackagesList() {
   const { t } = useI18n();
   const { formatPrice } = useCurrency();
+  const { translate } = useAutoTranslate();
   const router = useRouter();
   const [packages, setPackages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,9 +61,9 @@ export default function PackagesList() {
                   <Text style={styles.durationText}>{p.duration_days}D</Text>
                 </View>
                 <View style={styles.imageFooter}>
-                  <Text style={styles.dest}>{p.destination.toUpperCase()}</Text>
-                  <Text style={styles.cardTitle}>{p.title}</Text>
-                  <Text style={styles.cardSubtitle}>{p.subtitle}</Text>
+                  <Text style={styles.dest}>{translate(p.destination).toUpperCase()}</Text>
+                  <Text style={styles.cardTitle}>{translate(p.title)}</Text>
+                  <Text style={styles.cardSubtitle}>{translate(p.subtitle)}</Text>
                 </View>
               </View>
 

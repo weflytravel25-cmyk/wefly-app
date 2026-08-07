@@ -8,6 +8,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useUnread } from "@/src/contexts/UnreadContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const VIBE_COLORS: Record<string, string> = {
@@ -21,6 +22,7 @@ export default function Community() {
   const { t } = useI18n();
   const router = useRouter();
   const { unreadByTrip } = useUnread();
+  const { translate } = useAutoTranslate();
   const [trips, setTrips] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -111,8 +113,8 @@ export default function Community() {
                     </View>
                   )}
                   <View style={styles.imageFooter}>
-                    <Text style={styles.dest}>{trip.destination.toUpperCase()}</Text>
-                    <Text style={styles.cardTitle}>{trip.title}</Text>
+                    <Text style={styles.dest}>{translate(trip.destination).toUpperCase()}</Text>
+                    <Text style={styles.cardTitle}>{translate(trip.title)}</Text>
                   </View>
                 </View>
 

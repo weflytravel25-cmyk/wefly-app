@@ -10,6 +10,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import BoardingPassCard from "@/src/components/BoardingPassCard";
 import { colors, spacing, fonts, radius, shadows } from "@/src/theme/tokens";
 
@@ -33,6 +34,7 @@ export default function Saved() {
   const router = useRouter();
   const { t, lang } = useI18n();
   const { formatPrice } = useCurrency();
+  const { translate } = useAutoTranslate();
 
   const [tab, setTab] = useState<Tab>("ai");
   const [items, setItems] = useState<any[]>([]);
@@ -186,6 +188,7 @@ export default function Saved() {
               formatPrice={formatPrice}
               lang={lang}
               t={t}
+              translate={translate}
               onPress={() =>
                 router.push({ pathname: "/booking/[id]", params: { id: b.booking_id } })
               }
@@ -224,12 +227,14 @@ function PurchasedTripCard({
   formatPrice,
   lang,
   t,
+  translate,
   onPress,
 }: {
   booking: any;
   formatPrice: (n: number) => string;
   lang: string;
   t: (k: string, params?: Record<string, any>) => string;
+  translate: (s: string) => string;
   onPress: () => void;
 }) {
   const pkg = booking.package;
@@ -276,10 +281,10 @@ function PurchasedTripCard({
         </View>
         <View style={styles.pHeroBottom}>
           {pkg?.destination ? (
-            <Text style={styles.pDestKicker}>{pkg.destination.toUpperCase()}</Text>
+            <Text style={styles.pDestKicker}>{translate(pkg.destination).toUpperCase()}</Text>
           ) : null}
           <Text style={styles.pTitle} numberOfLines={2}>
-            {pkg?.title || booking.description || "Purchased trip"}
+            {translate(pkg?.title || booking.description || "Purchased trip")}
           </Text>
         </View>
       </View>

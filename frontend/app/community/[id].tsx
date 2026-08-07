@@ -12,6 +12,7 @@ import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useUnread } from "@/src/contexts/UnreadContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { shareTrip } from "@/src/utils/shareTrip";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
@@ -35,6 +36,7 @@ export default function CommunityDetail() {
   const { t } = useI18n();
   const { user } = useAuth();
   const { markRead, setActiveTripId, refresh: refreshUnread } = useUnread();
+  const { translate } = useAutoTranslate();
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
@@ -236,8 +238,8 @@ export default function CommunityDetail() {
                 <Text style={styles.vibeText}>{trip.vibe.toUpperCase()}</Text>
               </View>
             )}
-            <Text style={styles.destText}>{trip.destination.toUpperCase()}</Text>
-            <Text style={styles.titleText}>{trip.title}</Text>
+            <Text style={styles.destText}>{translate(trip.destination).toUpperCase()}</Text>
+            <Text style={styles.titleText}>{translate(trip.title)}</Text>
           </View>
         </View>
 
@@ -269,7 +271,7 @@ export default function CommunityDetail() {
           {/* Description */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>{t("community.description")}</Text>
-            <Text style={styles.description}>{trip.description}</Text>
+            <Text style={styles.description}>{translate(trip.description)}</Text>
           </View>
 
           {/* Participants */}

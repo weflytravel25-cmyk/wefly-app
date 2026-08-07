@@ -207,6 +207,13 @@ export const api = {
       { method: "GET" },
       true,
     ),
+
+  // On-the-fly LLM translation (batched + cached)
+  translate: (items: { key: string; text: string }[], target_lang: string) =>
+    request<{ translations: Record<string, string> }>(
+      "/i18n/translate",
+      { method: "POST", body: JSON.stringify({ items, target_lang }) },
+    ),
 };
 
 export { getToken };

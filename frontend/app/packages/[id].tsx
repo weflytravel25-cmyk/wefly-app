@@ -14,6 +14,7 @@ import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { shareTrip } from "@/src/utils/shareTrip";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
@@ -22,6 +23,7 @@ export default function PackageDetail() {
   const { t } = useI18n();
   const { user } = useAuth();
   const { formatPrice } = useCurrency();
+  const { translate } = useAutoTranslate();
   const router = useRouter();
   const [pkg, setPkg] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -120,9 +122,9 @@ export default function PackageDetail() {
             </SafeAreaView>
 
             <View style={styles.heroContent}>
-              <Text style={styles.destText}>{pkg.destination.toUpperCase()}</Text>
-              <Text style={styles.titleText}>{pkg.title}</Text>
-              <Text style={styles.subtitleText}>{pkg.subtitle}</Text>
+              <Text style={styles.destText}>{translate(pkg.destination).toUpperCase()}</Text>
+              <Text style={styles.titleText}>{translate(pkg.title)}</Text>
+              <Text style={styles.subtitleText}>{translate(pkg.subtitle)}</Text>
             </View>
           </View>
 
@@ -156,7 +158,7 @@ export default function PackageDetail() {
                   <View style={styles.highlightDot}>
                     <Ionicons name="checkmark" size={14} color={colors.onBrandSecondary} />
                   </View>
-                  <Text style={styles.highlightText}>{h}</Text>
+                  <Text style={styles.highlightText}>{translate(h)}</Text>
                 </View>
               ))}
             </View>

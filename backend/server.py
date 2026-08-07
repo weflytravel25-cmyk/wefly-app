@@ -1114,6 +1114,177 @@ async def root():
 
 
 # ==================================================================
+# I18N — On-the-fly LLM translation with persistent cache
+# ==================================================================
+
+import hashlib
+
+_SUPPORTED_LANGS = {"en", "it", "es", "fr", "de"}
+_LANG_NAMES = {
+    "en": "English",
+    "it": "Italian",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+}
+
+
+class TranslateItem(BaseModel):
+    key: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class TranslateIn(BaseModel):
+    items: List[TranslateItem] = Field(default_factory=list, max_length=80)
+    target_lang: str = Field(pattern=r"^(en|it|es|fr|de)$")
+
+
+def _cache_key(text: str, target_lang: str) -> str:
+    """Content-addressed cache key: sha1(text) + target lang. Case-insensitive text hash."""
+    h = hashlib.sha1(text.strip().encode("utf-8")).hexdigest()
+    return f"{h}:{target_lang}"
+
+
+@api.post("/i18n/translate")
+async def translate_batch(payload: TranslateIn):
+    """Translate a batch of short strings (titles / destinations / descriptions) to the
+    caller's UI language. Batches strings into a single Gemini-flash call and caches the
+    result per-string in `translations_cache` so subsequent requests are instant.
+    """
+    target = payload.target_lang.lower()
+    if target not in _SUPPORTED_LANGS:
+        raise HTTPException(status_code=400, detail="Unsupported target_lang")
+
+    # Deduplicate by (text, target_lang) — many trips share the same destination string.
+    dedupe: Dict[str, List[str]] = {}  # cache_key -> [keys pointing to it]
+    original_by_key: Dict[str, str] = {}  # key -> normalized text
+    for it in payload.items:
+        text = (it.text or "").strip()
+        if not text:
+            continue
+        ck = _cache_key(text, target)
+        original_by_key[it.key] = text
+        dedupe.setdefault(ck, []).append(it.key)
+
+    if not dedupe:
+        return {"translations": {}}
+
+    # 1. Read cache for known translations
+    cached_rows = await db.translations_cache.find(
+        {"cache_key": {"$in": list(dedupe.keys())}}, {"_id": 0}
+    ).to_list(len(dedupe))
+    cached_by_ck = {row["cache_key"]: row["translated"] for row in cached_rows}
+
+    # 2. Anything missing goes to LLM
+    missing: List[Tuple[str, str]] = []  # (cache_key, text)
+    for ck, _keys in dedupe.items():
+        if ck not in cached_by_ck:
+            # Use ANY one of the keys to look up the original text
+            any_key = _keys[0]
+            missing.append((ck, original_by_key[any_key]))
+
+    if missing:
+        try:
+            translated_by_ck = await _llm_translate_batch(
+                [(ck, txt) for ck, txt in missing], target
+            )
+            # Persist the fresh translations (best-effort, ignore duplicate-key errors)
+            now = datetime.now(timezone.utc)
+            docs = [
+                {
+                    "cache_key": ck,
+                    "translated": tr,
+                    "target_lang": target,
+                    "created_at": now,
+                }
+                for ck, tr in translated_by_ck.items()
+                if tr
+            ]
+            if docs:
+                try:
+                    await db.translations_cache.insert_many(docs, ordered=False)
+                except Exception:
+                    # Ignore duplicate key errors from parallel requests
+                    pass
+            cached_by_ck.update(translated_by_ck)
+        except Exception as e:
+            logger.warning(f"translate_batch: LLM failed, falling back to originals: {e}")
+            # Fall back to originals for missing entries
+            for ck, txt in missing:
+                cached_by_ck[ck] = txt
+
+    # 3. Build the response dict: caller_key -> translated_text
+    out: Dict[str, str] = {}
+    for ck, keys in dedupe.items():
+        translated = cached_by_ck.get(ck) or original_by_key[keys[0]]
+        for k in keys:
+            out[k] = translated
+
+    return {"translations": out}
+
+
+async def _llm_translate_batch(pairs: List[Tuple[str, str]], target_lang: str) -> Dict[str, str]:
+    """Translate a list of (cache_key, text) tuples via Gemini in ONE call. Returns
+    {cache_key: translated_text}. Preserves proper-noun place names verbatim.
+    """
+    lang_name = _LANG_NAMES.get(target_lang, "English")
+    # Build a numbered list so the model preserves ordering
+    numbered = "\n".join(f"{i+1}. {p[1]}" for i, p in enumerate(pairs))
+    prompt = (
+        f"Translate the following short travel-app strings into {lang_name}. "
+        f"Rules:\n"
+        f"- Preserve proper nouns exactly (city names, brand names, people names).\n"
+        f"- Keep emojis and punctuation.\n"
+        f"- Do NOT translate ISO country codes / airport codes (CDG, LIS, JFK, ...).\n"
+        f"- If a string is ALREADY in {lang_name}, return it unchanged.\n"
+        f"- Do NOT add quotes, prefixes, or explanations.\n"
+        f"- Output ONLY a JSON array of the same length, in the same order, "
+        f"where each element is the translated string.\n\n"
+        f"Strings:\n{numbered}"
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"wefly-i18n-{uuid.uuid4().hex[:8]}",
+        system_message=(
+            f"You are a professional translator for a travel app. "
+            f"Target language: {lang_name}. Output only a JSON array of strings."
+        ),
+    ).with_model("gemini", "gemini-3-flash-preview")
+
+    response_text = ""
+    from emergentintegrations.llm.chat import TextDelta, StreamDone
+    async for ev in chat.stream_message(UserMessage(text=prompt)):
+        if isinstance(ev, TextDelta):
+            response_text += ev.content
+        elif isinstance(ev, StreamDone):
+            break
+
+    cleaned = response_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(json)?", "", cleaned).strip()
+        if cleaned.endswith("```"):
+            cleaned = cleaned[:-3].strip()
+
+    try:
+        arr = json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\[[\s\S]*\]", cleaned)
+        if not m:
+            raise HTTPException(status_code=502, detail="Translator returned invalid JSON")
+        arr = json.loads(m.group(0))
+
+    if not isinstance(arr, list):
+        raise HTTPException(status_code=502, detail="Translator returned non-array")
+
+    result: Dict[str, str] = {}
+    for (ck, original), translated in zip(pairs, arr):
+        tr = (translated if isinstance(translated, str) else str(translated)).strip()
+        result[ck] = tr or original
+    return result
+
+
+# ==================================================================
 # COMMUNITY TRIPS  — users organize trips with strangers
 # ==================================================================
 class CommunityTripCreate(BaseModel):
@@ -2989,6 +3160,77 @@ async def on_startup():
     await db.stripe_events.create_index("event_id", unique=True)
     await db.flight_watches.create_index("watch_id", unique=True)
     await db.flight_watches.create_index("user_id")
+    await db.translations_cache.create_index("cache_key", unique=True)
+
+    # Kick off a background warmup so first-time visitors don't pay LLM latency
+    # for seed content (packages / trending destinations / partner deals).
+    import asyncio as _asyncio
+    _asyncio.create_task(_warmup_translation_cache())
+
+
+async def _warmup_translation_cache():
+    """Pre-populate the translations cache for all seed content in all supported
+    languages. Runs in the background; failures are silently ignored."""
+    try:
+        # Give the app a couple of seconds to finish serving initial requests first.
+        import asyncio as _asyncio
+        await _asyncio.sleep(4)
+
+        # Gather every user-visible string from the seed content
+        texts: List[str] = []
+        for p in GROUP_PACKAGES:
+            for k in ("title", "subtitle", "destination"):
+                v = p.get(k)
+                if v: texts.append(str(v))
+            for h in (p.get("highlights") or []):
+                if h: texts.append(str(h))
+        for d in TRENDING_DESTINATIONS:
+            for k in ("city", "country", "tagline", "badge"):
+                v = d.get(k)
+                if v: texts.append(str(v))
+        for deal in PARTNER_DEALS:
+            for k in ("title", "subtitle", "cta"):
+                v = deal.get(k)
+                if v: texts.append(str(v))
+
+        # De-duplicate
+        unique_texts = list({t.strip() for t in texts if t and t.strip()})
+        if not unique_texts:
+            return
+
+        for lang in ("it", "en", "es", "fr", "de"):
+            # Only translate missing entries — respect the persistent cache.
+            missing: List[str] = []
+            for t in unique_texts:
+                ck = _cache_key(t, lang)
+                cached = await db.translations_cache.find_one({"cache_key": ck}, {"_id": 0})
+                if not cached:
+                    missing.append(t)
+            if not missing:
+                continue
+            logger.info(f"[warmup] translating {len(missing)} strings to {lang}")
+            # Process in chunks of 8
+            CHUNK = 8
+            for i in range(0, len(missing), CHUNK):
+                chunk = missing[i:i + CHUNK]
+                try:
+                    pairs = [(_cache_key(t, lang), t) for t in chunk]
+                    translated_by_ck = await _llm_translate_batch(pairs, lang)
+                    now = datetime.now(timezone.utc)
+                    docs = [
+                        {"cache_key": ck, "translated": tr, "target_lang": lang, "created_at": now}
+                        for ck, tr in translated_by_ck.items() if tr
+                    ]
+                    if docs:
+                        try:
+                            await db.translations_cache.insert_many(docs, ordered=False)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    logger.warning(f"[warmup] chunk failed for {lang}: {e}")
+        logger.info("[warmup] translation cache warmup complete")
+    except Exception as e:
+        logger.warning(f"[warmup] failed: {e}")
 
 
 @app.on_event("shutdown")

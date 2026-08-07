@@ -18,6 +18,7 @@ import { api } from "@/src/api/client";
 import BoardingPassCard from "@/src/components/BoardingPassCard";
 import { useI18n } from "@/src/i18n";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { shareTrip } from "@/src/utils/shareTrip";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
@@ -61,6 +62,7 @@ export default function ItineraryDetail() {
   const router = useRouter();
   const { t } = useI18n();
   const { formatPrice } = useCurrency();
+  const { translate } = useAutoTranslate();
   const [itin, setItin] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -200,7 +202,7 @@ export default function ItineraryDetail() {
         {itin.summary ? (
           <View style={styles.summaryBox}>
             <Text style={styles.summaryLabel}>{t("itin.summary")}</Text>
-            <Text style={styles.summaryText}>{itin.summary}</Text>
+            <Text style={styles.summaryText}>{translate(itin.summary)}</Text>
           </View>
         ) : null}
 
@@ -222,8 +224,8 @@ export default function ItineraryDetail() {
                   <Ionicons name={e.icon} size={20} color="#fff" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.essentialName}>{e.name}</Text>
-                  <Text style={styles.essentialSubtitle}>{e.subtitle}</Text>
+                  <Text style={styles.essentialName}>{translate(e.name)}</Text>
+                  <Text style={styles.essentialSubtitle}>{translate(e.subtitle)}</Text>
                   <View style={styles.essentialPartner}>
                     <Text style={styles.essentialPartnerText}>{e.partner}</Text>
                   </View>
@@ -244,7 +246,7 @@ export default function ItineraryDetail() {
               <View style={styles.dayBadge}>
                 <Text style={styles.dayBadgeText}>{t("itin.day")} {day.day}</Text>
               </View>
-              <Text style={styles.dayTitle}>{day.title}</Text>
+              <Text style={styles.dayTitle}>{translate(day.title)}</Text>
             </View>
 
             <View style={styles.timeline}>
@@ -282,13 +284,13 @@ export default function ItineraryDetail() {
                           </Text>
                         </View>
                       </View>
-                      <Text style={styles.actTitle}>{act.title}</Text>
-                      <Text style={styles.actDesc}>{act.description}</Text>
+                      <Text style={styles.actTitle}>{translate(act.title)}</Text>
+                      <Text style={styles.actDesc}>{translate(act.description)}</Text>
                       <View style={styles.actFooter}>
                         {act.location ? (
                           <View style={styles.actLoc}>
                             <Ionicons name="location" size={12} color={colors.onSurfaceTertiary} />
-                            <Text style={styles.actLocText}>{act.location}</Text>
+                            <Text style={styles.actLocText}>{translate(act.location)}</Text>
                           </View>
                         ) : (
                           <View />

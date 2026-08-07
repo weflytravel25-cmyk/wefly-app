@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { colors, spacing, radius, fonts, shadows } from "../theme/tokens";
 
 type Props = {
@@ -23,6 +24,7 @@ export default function BoardingPassCard({
   flightNumber = "WF-001",
 }: Props) {
   const { formatPrice } = useCurrency();
+  const { translate } = useAutoTranslate();
   return (
     <View style={styles.card} testID="boarding-pass-card">
       {/* Top row: WeFly brand */}
@@ -44,7 +46,7 @@ export default function BoardingPassCard({
         </View>
         <View style={styles.routeCol}>
           <Text style={styles.iata}>{destinationCode}</Text>
-          <Text style={styles.iataLabel}>{destination.toUpperCase().slice(0, 8)}</Text>
+          <Text style={styles.iataLabel}>{translate(destination).toUpperCase().slice(0, 8)}</Text>
         </View>
       </View>
 

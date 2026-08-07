@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Pressable } from "react-native";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { useCurrency } from "@/src/contexts/CurrencyContext";
+import { useAutoTranslate } from "@/src/contexts/TranslateContext";
 import { colors, spacing, radius, fonts, shadows } from "../theme/tokens";
 
 type Props = {
@@ -29,6 +30,7 @@ export default function DestinationCard({
   testID,
 }: Props) {
   const { formatPrice } = useCurrency();
+  const { translate } = useAutoTranslate();
   return (
     <Pressable
       onPress={onPress}
@@ -43,17 +45,17 @@ export default function DestinationCard({
       />
       {badge && (
         <View style={styles.badge}>
-          <Text style={styles.badgeText}>{badge.toUpperCase()}</Text>
+          <Text style={styles.badgeText}>{translate(badge).toUpperCase()}</Text>
         </View>
       )}
       <View style={styles.codeChip}>
         <Text style={styles.codeText}>{code}</Text>
       </View>
       <View style={styles.textWrap}>
-        <Text style={styles.tagline}>{tagline}</Text>
-        <Text style={styles.city}>{city}</Text>
+        <Text style={styles.tagline}>{translate(tagline)}</Text>
+        <Text style={styles.city}>{translate(city)}</Text>
         <View style={styles.metaRow}>
-          <Text style={styles.country}>{country.toUpperCase()}</Text>
+          <Text style={styles.country}>{translate(country).toUpperCase()}</Text>
           <View style={styles.priceChip}>
             <Text style={styles.priceLabel}>FROM</Text>
             <Text style={styles.price}>{formatPrice(avgPrice)}</Text>
