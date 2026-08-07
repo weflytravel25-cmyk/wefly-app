@@ -1,0 +1,44 @@
+{
+  "summary": "Iteration 4 — WeFly community-chat unread notifications feature (Italian request: 'notifiche quando uno dei viaggi community manda un messaggio'). FULL PASS. Backend: new pytest suite /app/backend/tests/test_wefly_unread.py = 7/7 PASS in 1.6s. Verified: (a) POST /api/community/unread-summary is auth-gated, (b) response shape includes {trips[], total_unread} with keys unread_count/last_message/last_message_at/last_message_by_me and no _id leak, (c) A-only trips are excluded for B (Berlin not returned for Luca), (d) cross-user delta — user A posting in Lisbon bumps user B's unread_count by exactly +1 and total_unread accordingly, (e) author's own message is NOT counted in their own unread and correctly flips last_message_by_me=true, (f) last_read_at in the future cuts unread to 0, (g) non-participant POST to /community/trips/{id}/messages → 403 (Luca cannot post to Berlin). Frontend (Expo web preview, iPhone-12 viewport 390x844, auth as Francesco via session_token in localStorage): all critical flows PASS — (1) /(tabs)/community renders with the Community tab bar badge (testID `tab-community`) showing '3' (matches total_unread) and per-trip red pill (testID `unread-ctrip_seed_lisbon`) showing '3' on the Lisbon card; (2) after inserting a fresh message via mongosh for ctrip_seed_lisbon authored by Luca, within one 15s poll cycle the global ChatToast (testID `chat-toast-card`) slid in with sender='Luca' + trip='Lisbon Surf Week' + snippet=the injected content, and the badge/pill both incremented to '4'; (3) tapping the toast navigated to /community/ctrip_seed_lisbon and the chat screen opened with the new message visible; (4) active-trip suppression works — opening /community/ctrip_seed_lisbon FIRST, then inserting a message for the SAME trip, produced NO toast during a 35s observation window (activeTripId matches, correctly suppressed). No deprecated Expo packages introduced by this feature. Only pre-existing carry-over warning: shadow* StyleSheet props deprecated (tokens.ts) — not new.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "GET /api/community/trips/{id}/messages (chat poll @ 4s)",
+        "issue": "Observed a burst of HTTP 429 in the browser console while /community/[id] chat screen was open (Cloudflare / ingress rate limit). Poll interval is 4s in [id].tsx — may exceed the shared rate limit when combined with the 15s unread-summary poll and image loads. Non-blocking (toast test still passed) but likely delays inline message updates. Consider server-side rate-limit exemption for authenticated /community endpoints, or bump chat poll to 6-8s."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_wefly_unread.py",
+    "/app/test_reports/pytest/pytest_iter4_unread.xml"
+  ],
+  "action_items": [
+    "OPTIONAL — Investigate 429 flood on /community/{id}/messages during active chat viewing (see minor backend issue). Likely upstream rate-limit; consider raising POLL_MS in /app/frontend/app/community/[id].tsx from 4000 to 6000-8000.",
+    "OPTIONAL — Seed data note: review request stated 'A and B both in ctrip_seed_berlin' but current DB shows only user_37fabfa21d2b (A) in Berlin; Luca (B) is not a Berlin participant. Cross-user delta test therefore used ctrip_seed_lisbon (both in). If Berlin was intended to be a shared trip, update /app/backend/seed_community.py to add Luca."
+  ],
+  "critical_code_review_comments": [
+    "server.py:1365-1421 — /community/unread-summary is correctly scoped by {participants.user_id: user} and excludes own messages via {user_id: {$ne: caller}}. last_message_by_me is derived from the last raw message doc (any author) — matches spec.",
+    "UnreadContext.tsx:98-114 — primedRef prevents first-refresh false positives; delta path checks (now > prev) AND !last_message_by_me AND activeTripIdRef !== trip. Correct.",
+    "ChatToast.tsx:60-79 — subscribeIncoming registers a listener that renders the toast + haptics + slide-in animation; auto-dismisses at 4.5s. Panresponder swipe-up dismiss ok (native only; web falls back to tap/auto-dismiss as designed).",
+    "app/community/[id].tsx:100-108 — setActiveTripId(tripId) on mount, setActiveTripId(null) on unmount → suppression is correctly bounded to the mounted lifecycle."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_wefly_unread.py — new pytest suite (7 tests) for unread-summary + non-participant guard + cross-user delta + self-post + last_read_at cutoff"
+  ],
+  "success_rate": {
+    "backend": "100% (7/7 new tests pass)",
+    "frontend": "100% (badge, per-trip pill, toast slide-in on delta, tap-to-navigate, active-trip suppression all verified)"
+  },
+  "seed_data_creation": "Inserted 5 transient TEST_* messages into community_messages during E2E — all cleaned up at end (deletedCount=5). No lasting mutations to seeded trips or users.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Auth on web preview: set localStorage BEFORE first navigation via `page.add_init_script` (Playwright). Token is stored as RAW STRING (client.ts:20 uses localStorage.getItem raw), so write `localStorage.setItem('wefly_session_token', '<token>')` — DO NOT JSON.stringify it (that will produce a quoted value the backend rejects with 401 and AuthContext then removes it). `wefly_onboarding_seen` however IS JSON-encoded (uses storage.setItem which stringifies), so write `JSON.stringify('1')`. Session tokens live in Mongo `user_sessions` — Francesco: JznygscZwhawWDgPC-GXyrb-NVq6scGJXU5lp1iVy9A (user_37fabfa21d2b, in Lisbon+Berlin), Luca: Cox0heC9QJ5h0TWVOjXDzM2WDb1S7E5yUbYZWeYZIeg (user_5918f3a56971, in Lisbon only). Backend chat notification poll interval is 15s (UnreadContext.tsx:22), with a deliberate first-refresh 'priming' pass — always wait 16-20s AFTER page mount before triggering deltas via mongosh insert.",
+  "rca_of_issue": "N/A — no bugs found. All 4 acceptance criteria (tab badge, per-trip pill, cross-user toast, activeTripId suppression) verified end-to-end. Backend unread-summary logic correctly counts only NEW messages from OTHER users, and the frontend context+toast wiring correctly filters out self-posts and the currently-active trip."
+}

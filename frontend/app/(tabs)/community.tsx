@@ -7,6 +7,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
+import { useUnread } from "@/src/contexts/UnreadContext";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
 const VIBE_COLORS: Record<string, string> = {
@@ -19,6 +20,7 @@ const VIBE_COLORS: Record<string, string> = {
 export default function Community() {
   const { t } = useI18n();
   const router = useRouter();
+  const { unreadByTrip } = useUnread();
   const [trips, setTrips] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -83,6 +85,7 @@ export default function Community() {
           trips.map((trip) => {
             const vibeColor = VIBE_COLORS[trip.vibe] || colors.brandSecondary;
             const isFull = trip.spots_left === 0;
+            const unread = unreadByTrip[trip.trip_id] || 0;
             return (
               <Pressable
                 key={trip.trip_id}
@@ -99,6 +102,12 @@ export default function Community() {
                   {trip.vibe && (
                     <View style={[styles.vibePill, { backgroundColor: vibeColor }]}>
                       <Text style={styles.vibeText}>{trip.vibe.toUpperCase()}</Text>
+                    </View>
+                  )}
+                  {unread > 0 && (
+                    <View style={styles.unreadPill} testID={`unread-${trip.trip_id}`}>
+                      <Ionicons name="chatbubble-ellipses" size={11} color="#fff" />
+                      <Text style={styles.unreadPillText}>{unread > 99 ? "99+" : unread}</Text>
                     </View>
                   )}
                   <View style={styles.imageFooter}>
@@ -227,6 +236,19 @@ const styles = StyleSheet.create({
   vibeText: {
     color: "#fff", fontFamily: fonts.displayBold, fontSize: 10,
     fontWeight: "800", letterSpacing: 1.4,
+  },
+  unreadPill: {
+    position: "absolute", top: spacing.md, right: spacing.md,
+    flexDirection: "row", alignItems: "center", gap: 4,
+    paddingHorizontal: 8, paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.error,
+    minWidth: 28, justifyContent: "center",
+    ...shadows.card,
+  },
+  unreadPillText: {
+    color: "#fff", fontFamily: fonts.mono,
+    fontSize: 10, fontWeight: "800", letterSpacing: 0.5,
   },
   imageFooter: {
     position: "absolute", bottom: spacing.md, left: spacing.md, right: spacing.md,

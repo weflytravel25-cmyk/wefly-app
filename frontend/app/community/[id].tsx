@@ -11,6 +11,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { api } from "@/src/api/client";
 import { useI18n } from "@/src/i18n";
 import { useAuth } from "@/src/contexts/AuthContext";
+import { useUnread } from "@/src/contexts/UnreadContext";
 import { shareTrip } from "@/src/utils/shareTrip";
 import { colors, spacing, radius, fonts, shadows } from "@/src/theme/tokens";
 
@@ -33,6 +34,7 @@ export default function CommunityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t } = useI18n();
   const { user } = useAuth();
+  const { markRead, setActiveTripId, refresh: refreshUnread } = useUnread();
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
@@ -91,6 +93,26 @@ export default function CommunityDetail() {
     const timer = setInterval(() => { fetchChat(false); }, POLL_MS);
     return () => clearInterval(timer);
   }, [tripId, isJoined, fetchChat]);
+
+  // Mark this trip as read while it's open and suppress toasts for it
+  useEffect(() => {
+    if (!tripId || !isJoined) return;
+    setActiveTripId(tripId);
+    markRead(tripId);
+    return () => {
+      setActiveTripId(null);
+      // Mark as read again on unmount with the latest seen timestamp
+      markRead(tripId, lastSeenRef.current || undefined);
+      refreshUnread();
+    };
+  }, [tripId, isJoined, markRead, setActiveTripId, refreshUnread]);
+
+  // Keep the read cursor bumped whenever new incoming messages are seen
+  useEffect(() => {
+    if (!tripId || !isJoined || !messages.length) return;
+    const last = messages[messages.length - 1];
+    if (last?.created_at) markRead(tripId, last.created_at);
+  }, [messages.length, tripId, isJoined, markRead, messages]);
 
   // Auto-scroll on new messages
   useEffect(() => {

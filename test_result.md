@@ -107,6 +107,15 @@ user_problem_statement: |
   and add an AI helper on the community trip creation page that generates title, description, and
   daily highlights for the organizer (they can apply the suggestion or refine).
 
+  Latest incremental request (Italian):
+  "aggiungi le notifiche quando uno dei viaggi community manda un messaggio nel proprio gruppo di viaggio"
+  → In-app notifications when a message is posted in a community trip the user has joined:
+    - Red badge on the Community tab with total unread count.
+    - Unread pill on each community trip card.
+    - Global toast banner at the top of the app (any screen) that shows sender + trip + snippet,
+      taps through to that trip's chat, auto-dismisses after ~4.5s.
+    - Haptic feedback + swipe-up-to-dismiss on native.
+
 backend:
   - task: "Community group chat endpoints (post/list messages)"
     implemented: true
@@ -138,6 +147,25 @@ backend:
             Added `POST /api/community/assist-itinerary` using Emergent LLM key + Gemini
             (gemini-3-flash-preview). Returns `{title_suggestion, description, highlights[]}`.
             Multilingual (en/it/es/fr/de) via `language` field. Verified with curl (IT & EN).
+
+  - task: "Community chat unread-summary endpoint"
+    implemented: true
+    working: "NA"
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Added `POST /api/community/unread-summary` (auth). Client sends
+            `{reads: [{trip_id, last_read_at}]}` and receives per-trip metadata:
+              trip_id, title, destination, cover_image_url,
+              unread_count (excludes messages by the caller),
+              last_message, last_message_at, last_message_name, last_message_by_me
+            Plus a `total_unread` aggregate. Ordering: most recent chat activity first.
+            Verified end-to-end via manual mongo inserts → count went 3→4 as expected.
 
 frontend:
   - task: "Community detail: chat UI with polling"
@@ -199,20 +227,69 @@ frontend:
           agent: "main"
           comment: |
             Added listCommunityMessages(id, since?), postCommunityMessage(id, content),
-            communityAssistItinerary({destination,start_date,end_date,vibe?,hint?,language?}).
+            communityAssistItinerary({destination,start_date,end_date,vibe?,hint?,language?}),
+            communityUnreadSummary(reads[]).
+
+  - task: "Global in-app chat notifications (badge + pill + toast)"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/src/contexts/UnreadContext.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Wired an app-wide UnreadProvider that:
+              - Loads/persists per-trip `last_read_at` map in AsyncStorage (`wefly_chat_lastread`).
+              - Polls `/community/unread-summary` every 15s while foregrounded & signed in.
+              - Detects DELTAS (unread_count increases for a NON-active trip authored by others)
+                and fans them out to subscribers via `subscribeIncoming(listener)`.
+              - Exposes `totalUnread`, `unreadByTrip`, `markRead(tripId, at?)`, `setActiveTripId`.
+            Tab badge on `Community` reads `totalUnread`. Community list card shows a red pill
+            with the per-trip count via `unreadByTrip`. Community detail screen calls
+            `setActiveTripId(id)` + `markRead(id)` on focus so its own trip doesn't toast.
+
+            Screenshot-validated end-to-end:
+              1. Fresh session on Explore (primed): no toast fires initially (delta=0).
+              2. Background mongo insert of a message from another user for a joined trip.
+              3. Within one poll cycle, toast slid in from the top showing sender + snippet
+                 + trip title, and tab/pill counts incremented.
+
+  - task: "ChatToast global banner component"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/src/components/ChatToast.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Rendered inside `app/_layout.tsx` at the root of the tree (above the Stack), so it
+            floats on every screen. Behavior:
+              - Slides in from top with spring animation, auto-dismisses after 4.5s.
+              - Success haptic on native only (silenced on web).
+              - Swipe-up gesture via PanResponder → dismiss.
+              - Tap → clears auto-dismiss timer, closes the toast, `router.push("/community/[id]")`.
+              - Ignores duplicate notifications for the same trip while its toast is up.
+            testIDs exposed: `chat-toast` (wrapper) and `chat-toast-card` (pressable).
+            Playwright validated: URL after tap == `/community/ctrip_seed_lisbon` and the chat
+            transcript opened with the new message visible.
 
 metadata:
   created_by: "main_agent"
-  version: "1.1"
-  test_sequence: 4
+  version: "1.2"
+  test_sequence: 5
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Community group chat endpoints (post/list messages)"
-    - "Community AI itinerary assistant"
-    - "Community detail: chat UI with polling"
-    - "Community new: AI itinerary helper card"
+    - "Community chat unread-summary endpoint"
+    - "Global in-app chat notifications (badge + pill + toast)"
+    - "ChatToast global banner component"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -220,16 +297,28 @@ test_plan:
 agent_communication:
     - agent: "main"
       message: |
-        Delivered the two remaining community features:
-        1) Chat inside each organized trip (participants-only, polling every 4s).
-        2) AI helper on the trip creation screen that drafts title + description + daily highlights
-           in the current UI language (IT/EN/ES/FR/DE), with per-field "Use this" and one-tap
-           "Use everything".
-        Backend endpoints exercised manually via curl (post/list/assist) and frontend flow validated
-        with Playwright screenshots. Please run targeted tests on:
-          - Access control: non-participants receive 403 on chat endpoints
-          - `since` query parameter behavior on list-messages
-          - assist-itinerary returns non-empty title/description/highlights and Italian output
-            when `language: "it"`
-          - Frontend: sending a message updates the transcript immediately and via poll
-          - Frontend: "Use everything" populates title + description fields
+        NEW: Implemented in-app community chat notifications.
+
+        Backend:
+          - `POST /api/community/unread-summary` returns per-trip `{unread_count, last_message,
+            last_message_name, last_message_by_me, last_message_at}` + `total_unread`.
+
+        Frontend:
+          - `UnreadProvider` polls every 15s (foreground only), persists per-trip last_read_at
+            in AsyncStorage, fires listener callbacks on unread deltas for NON-active trips.
+          - `ChatToast` renders a floating banner across the entire app (`app/_layout.tsx`).
+            Tap → jumps to that trip's chat. Success haptic on native. Swipe-up dismisses.
+          - Tab badge on Community reads `totalUnread`. Per-trip pill on cards reads
+            `unreadByTrip`. Community detail screen resets its own unread on focus.
+
+        Please validate:
+          1. Access control on `/community/unread-summary` (requires auth; only trips the caller
+             joined show up; `last_message_by_me` correctly flags own messages).
+          2. Cross-user delta: user A sends message to trip both A and B are in → B's polling
+             should see `unread_count` increase (excluding messages by B) and total_unread grow.
+          3. Frontend: toast appears when a message arrives for a joined trip user is NOT
+             currently viewing (delta detection); does NOT appear on the active trip.
+          4. Frontend: tab badge decrements to 0 once user opens the trip (markRead).
+          5. Frontend: tap-to-open toast lands on the correct `/community/[id]` route.
+
+        Use existing seeded session tokens in MongoDB (see /app/memory/test_credentials.md).

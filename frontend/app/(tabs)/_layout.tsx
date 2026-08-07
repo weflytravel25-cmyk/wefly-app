@@ -5,11 +5,13 @@ import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useAuth } from "@/src/contexts/AuthContext";
 import { useI18n } from "@/src/i18n";
+import { useUnread } from "@/src/contexts/UnreadContext";
 import { colors, fonts } from "@/src/theme/tokens";
 
 export default function TabsLayout() {
   const { user, loading } = useAuth();
   const { t } = useI18n();
+  const { totalUnread } = useUnread();
 
   if (loading) return null;
   if (!user) return <Redirect href="/login" />;
@@ -56,6 +58,14 @@ export default function TabsLayout() {
           title: t("community.title"),
           tabBarIcon: ({ color, size }) => <Ionicons name="people-outline" size={size} color={color} />,
           tabBarButtonTestID: "tab-community",
+          tabBarBadge: totalUnread > 0 ? (totalUnread > 99 ? "99+" : totalUnread) : undefined,
+          tabBarBadgeStyle: {
+            backgroundColor: colors.error,
+            color: "#fff",
+            fontFamily: fonts.mono,
+            fontSize: 10,
+            fontWeight: "800",
+          },
         }}
       />
       <Tabs.Screen

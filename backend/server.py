@@ -1351,6 +1351,76 @@ async def list_community_messages(
     return {"messages": items}
 
 
+# ---- Unread-summary for community trip chats -----------------------
+
+class UnreadReadEntry(BaseModel):
+    trip_id: str
+    last_read_at: Optional[str] = None  # ISO8601 timestamp
+
+
+class UnreadSummaryIn(BaseModel):
+    reads: List[UnreadReadEntry] = Field(default_factory=list)
+
+
+@api.post("/community/unread-summary")
+async def community_unread_summary(payload: UnreadSummaryIn, user=Depends(get_current_user)):
+    """Return per-trip unread message counts for all trips the user participates in.
+
+    The client keeps `last_read_at` timestamps in local storage and posts them here.
+    Only messages authored by OTHER users after `last_read_at` are counted.
+    """
+    reads = {r.trip_id: r.last_read_at for r in (payload.reads or [])}
+
+    cursor = db.community_trips.find(
+        {"participants.user_id": user["user_id"]},
+        {"_id": 0, "trip_id": 1, "title": 1, "destination": 1, "cover_image_url": 1},
+    )
+    trips = await cursor.to_list(300)
+
+    results: List[Dict[str, Any]] = []
+    total_unread = 0
+    for t in trips:
+        tid = t["trip_id"]
+        last_read_iso = reads.get(tid)
+        q: Dict[str, Any] = {
+            "trip_id": tid,
+            "user_id": {"$ne": user["user_id"]},
+        }
+        if last_read_iso:
+            try:
+                dt = datetime.fromisoformat(last_read_iso.replace("Z", "+00:00"))
+                q["created_at"] = {"$gt": dt}
+            except Exception:
+                pass
+        unread = await db.community_messages.count_documents(q)
+
+        # Fetch the most-recent message (from anyone) for the preview snippet
+        last_msg = await db.community_messages.find_one(
+            {"trip_id": tid}, {"_id": 0}, sort=[("created_at", -1)]
+        )
+        last_created = None
+        if last_msg and last_msg.get("created_at"):
+            ca = last_msg["created_at"]
+            last_created = ca.isoformat() if hasattr(ca, "isoformat") else str(ca)
+
+        results.append({
+            "trip_id": tid,
+            "title": t.get("title"),
+            "destination": t.get("destination"),
+            "cover_image_url": t.get("cover_image_url"),
+            "unread_count": unread,
+            "last_message": ((last_msg or {}).get("content") or "")[:140],
+            "last_message_at": last_created,
+            "last_message_name": (last_msg or {}).get("name"),
+            "last_message_by_me": bool(last_msg and last_msg.get("user_id") == user["user_id"]),
+        })
+        total_unread += unread
+
+    # Sort by most-recent chat activity first
+    results.sort(key=lambda r: r["last_message_at"] or "", reverse=True)
+    return {"trips": results, "total_unread": total_unread}
+
+
 # ---- AI itinerary assistant for community trip creation ------------
 
 class CommunityAssistIn(BaseModel):

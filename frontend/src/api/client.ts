@@ -150,6 +150,17 @@ export const api = {
       body: JSON.stringify({ content }),
     }, true),
 
+  // Per-user unread summary across community trip chats
+  communityUnreadSummary: (reads: { trip_id: string; last_read_at?: string | null }[]) =>
+    request<{
+      trips: any[];
+      total_unread: number;
+    }>(
+      "/community/unread-summary",
+      { method: "POST", body: JSON.stringify({ reads }) },
+      true
+    ),
+
   // Community AI itinerary assistant
   communityAssistItinerary: (payload: {
     destination: string;
